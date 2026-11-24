@@ -22,6 +22,49 @@ function mergeServer(servers, server) {
   if (!previous || server.ping < previous.ping) servers.set(id, { ...server, id });
 }
 
+function titleKey(server) {
+  const name = server.name.normalize('NFKC').toLowerCase().replace(/\p{Cf}/gu, '')
+    .replace(/\s+/gu, ' ').replace(/\s*\|\s*/gu, '|').trim();
+  return name + '\0' + server.map.trim().toLowerCase();
+}
+
+const copySignal = row => !row.official && (row.bots || row.slots === 127 && row.players === row.slots);
+
+function referenceTargets(servers, reference) {
+  const inCatalog = new Set(servers.map(row => row.id));
+  const titles = new Set(servers.filter(copySignal).map(titleKey));
+  return reference.filter(row => !inCatalog.has(row.id) && titles.has(titleKey(row)));
+}
+
+function filterCatalog(servers, reference = [], collecting = false) {
+  const byTitle = new Map();
+  for (const row of reference) {
+    const key = titleKey(row);
+    if (!byTitle.has(key)) byTitle.set(key, new Set());
+    byTitle.get(key).add(row.id);
+  }
+
+  const plausible = servers.filter(row =>
+    !row.bots && row.players >= 0 && row.slots > 0 && row.slots <= 127 && row.players <= row.slots);
+  const copiedTitles = new Set(servers.filter(copySignal).map(titleKey));
+  const fullGroups = new Map();
+  const candidates = plausible.map(row => {
+    const key = titleKey(row);
+    const full = !row.official && row.players === row.slots;
+    const group = key + '\0' + row.slots;
+    if (full) fullGroups.set(group, (fullGroups.get(group) || 0) + 1);
+    return { row, full, group, corroborated: byTitle.get(key), copied: copiedTitles.has(key) };
+  });
+
+  return candidates.filter(({ row, full, group, corroborated, copied }) => {
+    if (row.official || corroborated?.has(row.id)) return true;
+    if (copied && corroborated?.size) return false;
+    if (!full) return true;
+    if (fullGroups.get(group) > 1) return false;
+    return row.slots !== 127 || (!collecting && !corroborated?.size);
+  }).map(({ row }) => row);
+}
+
 function decodeMods(chunks) {
   const encoded = Buffer.concat([...chunks].sort(([a], [b]) => a - b).map(([, bytes]) => bytes));
   const data = [];
@@ -70,16 +113,20 @@ function decodeMods(chunks) {
   return [...mods.values()];
 }
 
-function launchArguments(server, modPaths, password) {
+function launchArguments(server, modPaths, password, options = { splash: true }) {
   endpoint(server.ip, server.port);
   if (modPaths.some(path => /[;"]/u.test(path))) {
     throw new Error('В пути к моду обнаружен недопустимый символ.');
   }
   if (/["\r\n\0]/u.test(password)) throw new Error('Пароль содержит недопустимый символ.');
-  const args = ['0', '1', '0', '-exe', 'DayZ_x64.exe', '-connect=' + server.ip, '-port=' + server.port, '-nosplash'];
+  const args = ['0', '1', '0', '-exe', 'DayZ_x64.exe', '-connect=' + server.ip, '-port=' + server.port];
+  if (options.splash) args.push('-nosplash');
+  if (options.pause) args.push('-nopause');
+  if (options.windowed) args.push('-window');
+  if (options.profile && !/["\r\n\0]/u.test(options.profile)) args.push('-name=' + options.profile);
   if (password) args.push('-password=' + password);
   if (modPaths.length) args.push('-mod=' + modPaths.join(';'));
   return args;
 }
 
-module.exports = { endpoint, classify, mergeServer, decodeMods, launchArguments };
+module.exports = { endpoint, classify, mergeServer, titleKey, referenceTargets, filterCatalog, decodeMods, launchArguments };

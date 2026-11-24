@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { classify, mergeServer, decodeMods, launchArguments } = require('../src/domain');
+const { classify, mergeServer, filterCatalog, referenceTargets, decodeMods, launchArguments } = require('../src/domain');
 
 test('catalog deduplicates by game port and preserves the better ping', () => {
   const catalog = new Map();
@@ -17,6 +17,22 @@ test('community tags take precedence over the claimed shard', () => {
   assert.deepEqual(classify('battleye,shard123,lqs0'), { official: true, modded: false });
   assert.deepEqual(classify('external,privHive,shard123,mod'), { official: false, modded: true });
   assert.equal(classify('').official, false);
+});
+
+test('clone filtering keeps the matching address and distinct community instances', () => {
+  const base = { name: 'MIDNIGHT PLUS 3PP | Chernarus', map: 'chernarusplus', players: 127, slots: 127, bots: 0 };
+  const original = { ...base, id: '192.0.2.1:2302' };
+  const clone = { ...base, id: '192.0.2.2:2302', name: 'midnight plus 3pp| Chernarus' };
+  const otherInstance = { ...base, id: '192.0.2.3:2302', name: 'MIDNIGHT PLUS 3PP | n2 | Chernarus', players: 110, slots: 110 };
+  const almostFullClone = { ...clone, id: '192.0.2.4:2302', players: 114 };
+  assert.deepEqual(filterCatalog([original, clone, almostFullClone, otherInstance], [original]), [original, otherInstance]);
+  assert.deepEqual(filterCatalog([original, clone, otherInstance]), [otherInstance]);
+  assert.deepEqual(referenceTargets([clone, almostFullClone], [original, otherInstance]), [original]);
+  assert.deepEqual(referenceTargets([original, clone], [original]), []);
+  assert.deepEqual(filterCatalog([clone], [original]), []);
+  assert.deepEqual(filterCatalog([clone], [], true), []);
+  assert.deepEqual(filterCatalog([otherInstance]), [otherInstance]);
+  assert.deepEqual(filterCatalog([{ ...otherInstance, bots: 110 }, { ...base, players: 128 }]), []);
 });
 
 test('Workshop rules preserve load order and 64-bit IDs across packet chunks', () => {

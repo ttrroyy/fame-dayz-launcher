@@ -1,12 +1,12 @@
 {
   "name": "fame-dayz-launcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "FDZL - DayZ launcher for Windows",
   "main": "src/main.js",
   "scripts": {
     "test": "node --test",
     "start": "electron .",
-    "package": "electron-packager . FDZL --platform=win32 --arch=x64 --out=dist --overwrite --ignore=^/test --ignore=^/dist"
+    "package": "electron-packager . FDZL --platform=win32 --arch=x64 --out=dist --overwrite --icon=src/fdzl.ico --ignore=^/test --ignore=^/dist"
   },
   "repository": {
     "type": "git",

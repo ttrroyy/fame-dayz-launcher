@@ -4,7 +4,8 @@ const { mkdir, readFile, writeFile, stat } = require('node:fs/promises');
 const path = require('node:path');
 const Steam = require('./steam');
 const { findDayz, validInstall } = require('./install');
-const { launchArguments } = require('./domain');
+const { filterCatalog, launchArguments, titleKey } = require('./domain');
+const { readReference } = require('./reference');
 
 let window;
 let directory;
@@ -12,6 +13,7 @@ let steam;
 let refresh;
 let launched;
 let catalog = new Map();
+let launchOptions = {};
 const modRequests = new Map();
 
 function getSteam() {
@@ -59,10 +61,12 @@ function handle(channel, fn) {
 
 app.whenReady().then(async () => {
   const saved = await readFile(configPath(), 'utf8').then(JSON.parse).catch(() => ({}));
+  launchOptions = { splash: true, ...saved?.launchOptions };
   directory = await validInstall(saved?.directory) ? saved.directory : await findDayz();
   window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 850, minHeight: 580,
     frame: false, backgroundColor: '#101011', show: false,
+    icon: path.join(__dirname, 'fdzl.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), sandbox: true,
       contextIsolation: true, nodeIntegration: false,
@@ -76,29 +80,47 @@ app.whenReady().then(async () => {
     if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
     if (action === 'close') window.close();
   });
-  handle('installation', () => directory);
-  handle('set-installation', async input => {
-    if (refresh) throw new Error('Дождитесь окончания обновления серверов.');
-    if (steam) throw new Error('Перезапустите FDZL, чтобы сменить папку после подключения к Steam.');
+  handle('installation', () => ({ directory, launchOptions }));
+  handle('set-installation', async (input, options) => {
     const next = typeof input === 'string' ? input.trim().replace(/^"(.*)"$/u, '$1') : '';
     if (!await validInstall(next)) throw new Error('Выберите папку, содержащую DayZ_x64.exe, DayZ_BE.exe и steam_api64.dll.');
     const normalized = path.normalize(next);
+    if (normalized !== directory && (refresh || steam)) {
+      throw new Error('Перезапустите FDZL, чтобы сменить папку после подключения к Steam.');
+    }
+    const profile = typeof options?.profile === 'string' ? options.profile.trim().slice(0, 32) : '';
+    if (/["\r\n\0]/u.test(profile)) throw new Error('Имя игрока содержит недопустимый символ.');
+    launchOptions = { profile, splash: options?.splash === true, pause: options?.pause === true, windowed: options?.windowed === true };
     await mkdir(path.dirname(configPath()), { recursive: true });
-    await writeFile(configPath(), JSON.stringify({ directory: normalized }), 'utf8');
+    await writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions }), 'utf8');
     directory = normalized;
-    return directory;
+    return { directory, launchOptions };
   });
 
   handle('catalog', () => {
     if (!refresh) {
       const client = getSteam();
       modRequests.clear();
-      refresh = client.catalog(rows => {
-        for (const row of rows) catalog.set(row.id, row);
+      let latest = [];
+      let reference = [];
+      const display = () => {
+        const rows = filterCatalog(latest, reference, true);
+        catalog = new Map(rows.map(row => [row.id, row]));
         if (!window.isDestroyed()) window.webContents.send('catalog-progress', rows);
-      }).then(result => {
-        catalog = new Map(result.rows.map(row => [row.id, row]));
-        return result;
+      };
+      const referenceRequest = readReference().then(rows => {
+        reference = rows;
+        if (latest.length) display();
+        return rows;
+      });
+      refresh = client.catalog(rows => {
+        latest = rows;
+        display();
+      }, referenceRequest).then(async result => {
+        await referenceRequest;
+        const rows = filterCatalog(result.rows, reference);
+        catalog = new Map(rows.map(row => [row.id, row]));
+        return { rows, partial: result.partial };
       }).finally(() => { refresh = null; });
     }
     return refresh;
@@ -110,6 +132,58 @@ app.whenReady().then(async () => {
       const { directory, ...state } = getSteam().modState(mod);
       return { ...state, installed: Boolean(directory) };
     });
+  });
+
+  handle('refresh-server', async id => {
+    const server = getServer(id);
+    const latest = await getSteam().ping(server);
+    if (!latest || !catalog.has(id)) throw new Error('Сервер не ответил на запрос.');
+    if (titleKey(server) !== titleKey(latest) || !filterCatalog([latest]).length) {
+      throw new Error('Сервер прислал недействительные данные.');
+    }
+    catalog.set(id, latest);
+    return latest;
+  });
+
+  async function subscribedMod(id) {
+    const steam = getSteam();
+    if (typeof id !== 'string' || !steam.subscriptions().includes(id)) throw new Error('Мод отсутствует в подписках Steam.');
+    return steam.modState({ id });
+  }
+
+  handle('library', async () => {
+    const steam = getSteam();
+    const states = steam.subscriptions().map(id => steam.modState({ id }));
+    return Promise.all(states.map(async state => {
+      let name;
+      if (state.directory) {
+        const files = ['mod.cpp', 'meta.cpp'];
+        for (const file of files) {
+          const text = await readFile(path.join(state.directory, file), 'utf8').catch(() => '');
+          const candidate = text.match(/^\s*name\s*=\s*"([^"\r\n]+)"/imu)?.[1];
+          if (candidate && !candidate.startsWith('$')) {
+            name = candidate;
+            break;
+          }
+        }
+      }
+      const { directory, ...data } = state;
+      return { ...data, name: name || 'Workshop #' + id, installed: Boolean(directory) };
+    }));
+  });
+
+  handle('library-action', async (action, id) => {
+    if (action === 'browse') return shell.openExternal('https://steamcommunity.com/app/221100/workshop/');
+    const mod = await subscribedMod(id);
+    const steam = getSteam();
+    if (action === 'workshop') return shell.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=' + id);
+    if (action === 'folder' && mod.directory) return shell.openPath(mod.directory);
+    if (action === 'download' && !steam.download(steam.workshop, BigInt(id), true)) {
+      throw new Error('Steam не принял запрос на обновление мода.');
+    }
+    if (action === 'unsubscribe' && !steam.unsubscribe(steam.workshop, BigInt(id))) {
+      throw new Error('Steam не принял запрос на отписку.');
+    }
   });
 
   handle('download', async id => {
@@ -136,7 +210,7 @@ app.whenReady().then(async () => {
       throw new Error('Дождитесь установки всех требуемых модов в Steam.');
     }
     if (launched) throw new Error('DayZ уже запускается.');
-    const args = launchArguments(server, modPaths, password);
+    const args = launchArguments(server, modPaths, password, launchOptions);
     const child = spawn(path.join(directory, 'DayZ_BE.exe'), args,
       { cwd: directory, detached: true, stdio: 'ignore', windowsHide: true });
     launched = child;

@@ -3,101 +3,155 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
   <title>FDZL</title>
+  <link rel="icon" href="fdzl.png">
   <link rel="stylesheet" href="style.css">
+  <script src="i18n.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
-    <div class="brand">FDZL</div>
+    <div class="brand"><img src="fdzl.png" width="31" height="31" alt="FDZL"><span id="status" role="status"></span></div>
     <div class="window-actions">
-      <button class="window-button" data-window="minimize" title="Свернуть" aria-label="Свернуть">−</button>
-      <button class="window-button" data-window="maximize" title="Развернуть или восстановить" aria-label="Развернуть или восстановить">□</button>
-      <button class="window-button close" data-window="close" title="Закрыть" aria-label="Закрыть">×</button>
+      <details id="language">
+        <summary id="language-current" data-title="language"><span class="flag flag-ru" aria-hidden="true"></span><span>RU</span></summary>
+        <div class="language-menu">
+          <button data-lang="ru" lang="ru"><span class="flag flag-ru" aria-hidden="true"></span> Русский</button>
+          <button data-lang="en" lang="en"><span class="flag flag-en" aria-hidden="true"></span> English</button>
+          <button data-lang="uk" lang="uk"><span class="flag flag-uk" aria-hidden="true"></span> Українська</button>
+        </div>
+      </details>
+      <button id="settings" class="top-button" data-text="settings"></button>
+      <button class="window-button" data-window="minimize" data-title="minimize">−</button>
+      <button class="window-button" data-window="maximize" data-title="maximize">□</button>
+      <button class="window-button close" data-window="close" data-title="close">×</button>
     </div>
   </header>
+  <nav class="tabs" aria-label="FDZL">
+    <button data-tab="servers" aria-pressed="true" data-text="servers"></button>
+    <button data-tab="mods" aria-pressed="false" data-text="mods"></button>
+  </nav>
   <main class="workspace">
-    <section class="directory" aria-labelledby="directory-title">
-      <div class="directory-head">
-        <div>
-          <h1 id="directory-title">Серверы</h1>
-          <p id="status" role="status">Проверяем установку DayZ…</p>
+    <section id="server-page" class="page">
+      <aside class="filters">
+        <h1 data-text="filters"></h1>
+        <input id="search" type="search" autocomplete="off" data-placeholder="serverSearch" data-title="serverSearch">
+        <label><span data-text="type"></span><select id="scope">
+          <option value="all" data-text="all"></option><option value="official" data-text="official"></option>
+          <option value="community" data-text="community"></option>
+        </select></label>
+        <label><span data-text="map"></span><select id="map"></select></label>
+        <label><span data-text="version"></span><select id="version"></select></label>
+        <label><span data-text="maxPing"></span><select id="ping">
+          <option value="" data-text="any"></option><option>50</option><option>100</option><option>150</option><option>250</option>
+        </select></label>
+        <div class="checks">
+          <label><input id="favorites" type="checkbox"><span data-text="favorites"></span></label>
+          <label><input id="played" type="checkbox"><span data-text="played"></span></label>
+          <label><input id="live" type="checkbox"><span data-text="withPlayers"></span></label>
+          <label><input id="unlocked" type="checkbox"><span data-text="hideLocked"></span></label>
+          <label><input id="not-full" type="checkbox"><span data-text="notFull"></span></label>
         </div>
-        <div class="actions">
-          <button id="settings">Настройки</button>
-          <button id="refresh">Обновить</button>
+        <label><span data-text="perspective"></span><select id="camera"><option value="" data-text="any"></option><option value="1">1PP</option><option value="3">3PP</option></select></label>
+        <label><span data-text="mods"></span><select id="mod-filter"><option value="" data-text="any"></option><option value="modded" data-text="modded"></option><option value="vanilla" data-text="vanilla"></option></select></label>
+        <div class="filter-actions">
+          <button id="reset" data-text="reset"></button>
+          <button id="refresh" class="primary" data-text="refresh"></button>
         </div>
-      </div>
-      <div class="scopes" aria-label="Тип сервера">
-        <button data-scope="all" aria-pressed="true">Все <span id="count-all">0</span></button>
-        <button data-scope="official" aria-pressed="false">Официальные <span id="count-official">0</span></button>
-        <button data-scope="community" aria-pressed="false">Сообщество <span id="count-community">0</span></button>
-        <button data-scope="saved" aria-pressed="false">Избранное <span id="count-saved">0</span></button>
-      </div>
-      <div class="filterbar">
-        <input id="search" type="search" autocomplete="off" aria-label="Поиск серверов" placeholder="Название, карта или IP">
-        <select id="map" aria-label="Фильтр по карте"><option value="">Все карты</option></select>
-        <label class="toggle"><input type="checkbox" id="live"> С игроками</label>
-      </div>
-      <div class="table-scroll">
-        <table>
-          <thead><tr>
-            <th scope="col"><button data-sort="name">Название</button></th>
-            <th scope="col"><button data-sort="map">Карта</button></th>
-            <th scope="col" class="number" aria-sort="descending"><button data-sort="players">Игроки</button></th>
-            <th scope="col" class="number"><button data-sort="ping">Пинг</button></th>
-          </tr></thead>
-          <tbody id="servers"></tbody>
-        </table>
-        <div id="empty" class="empty">
-          <h2 id="empty-title">Каталог Steam</h2>
-          <p id="empty-copy">Список появится после подключения к Steam.</p>
-          <button id="empty-settings" hidden>Открыть настройки</button>
+      </aside>
+      <section class="list">
+        <div class="table-scroll" id="server-scroll">
+          <table class="servers">
+            <colgroup><col class="col-star"><col><col class="col-played"><col class="col-map"><col class="col-players"><col class="col-mods"><col class="col-ping"><col class="col-actions"></colgroup>
+            <thead><tr>
+              <th scope="col"><button class="symbol" data-sort="favorite" data-title="favorites">☆</button></th>
+              <th scope="col"><button data-sort="name" data-text="name"></button></th>
+              <th scope="col"><button data-sort="played" data-text="playedShort"></button></th>
+              <th scope="col"><button data-sort="map" data-text="map"></button></th>
+              <th scope="col" class="numeric" aria-sort="descending"><button data-sort="players" data-text="players"></button></th>
+              <th scope="col" class="numeric"><button data-sort="modded" data-text="mods"></button></th>
+              <th scope="col" class="numeric"><button data-sort="ping" data-text="ping"></button></th>
+              <th scope="col"><span class="sr-only" data-text="actions"></span></th>
+            </tr></thead>
+            <tbody id="servers"></tbody>
+          </table>
+          <div id="empty" class="empty">
+            <h2 id="empty-title"></h2><p id="empty-copy"></p>
+            <button id="empty-settings" data-text="openSettings" hidden></button>
+          </div>
         </div>
-      </div>
-      <footer class="pagination">
-        <span id="range">0 серверов</span>
-        <div class="actions">
-          <button id="previous" aria-label="Предыдущая страница">‹</button>
-          <button id="next" aria-label="Следующая страница">›</button>
-        </div>
-      </footer>
-    </section>
-    <aside id="details" class="details" aria-labelledby="details-title">
-      <div id="unselected" class="details-empty">
-        <h2 id="details-title">Выберите сервер</h2>
-        <p>Здесь появятся адрес, список модов Workshop и кнопка подключения.</p>
-      </div>
-      <section id="selection" hidden>
-        <div class="server-meta"><span id="kind"></span><button id="favorite" aria-pressed="false">В избранное</button></div>
-        <h2 id="server-name"></h2>
-        <div id="server-address" class="address"></div>
-        <dl class="metrics">
-          <div><dt>Игроки</dt><dd id="server-players"></dd></div>
-          <div><dt>Пинг</dt><dd id="server-ping"></dd></div>
-          <div><dt>Карта</dt><dd id="server-map"></dd></div>
-        </dl>
-        <div class="mods-head"><h3>Моды Workshop</h3><button id="retry-mods" hidden>Повторить</button></div>
-        <p id="mod-status" role="status"></p>
-        <ul id="mods"></ul>
-        <div class="connect">
-          <label id="password-field" hidden>Пароль сервера<input id="password" type="password" maxlength="128"></label>
-          <button id="download" hidden>Установить моды</button>
-          <button id="join" class="primary" disabled>Подключиться</button>
-          <p id="join-status" role="status"></p>
-        </div>
+        <footer class="list-footer"><span id="range"></span><span id="server-counts"></span></footer>
       </section>
-    </aside>
+    </section>
+    <section id="mods-page" class="page" hidden>
+      <aside class="filters">
+        <h1 data-text="filters"></h1>
+        <input id="mod-search" type="search" autocomplete="off" data-placeholder="modSearch" data-title="modSearch">
+        <div class="filter-actions">
+          <button id="mod-reset" data-text="reset"></button>
+          <button id="workshop-browse" data-text="openWorkshop"></button>
+          <button id="mods-reload" class="primary" data-text="refresh"></button>
+        </div>
+      </aside>
+      <section class="list">
+        <div class="table-scroll" id="library-scroll">
+          <table class="library">
+            <colgroup><col><col class="col-state"><col class="col-size"><col class="col-date"><col class="col-mod-actions"></colgroup>
+            <thead><tr>
+              <th scope="col" data-text="name"></th><th scope="col" data-text="state"></th>
+              <th scope="col" data-text="size"></th><th scope="col" data-text="updated"></th>
+              <th scope="col"><span class="sr-only" data-text="actions"></span></th>
+            </tr></thead>
+            <tbody id="library"></tbody>
+          </table>
+          <div id="library-empty" class="empty"><h2 data-text="mods"></h2><p id="library-message"></p></div>
+        </div>
+        <footer class="list-footer"><span id="library-count"></span><span id="library-status" role="status"></span></footer>
+      </section>
+    </section>
   </main>
-  <dialog id="settings-dialog" aria-labelledby="settings-title">
+  <dialog id="server-dialog" class="drawer" aria-labelledby="server-name">
+    <div class="dialog-head"><h2 data-text="server"></h2><button type="button" data-close="server-dialog" data-title="close">×</button></div>
+    <section id="selection">
+      <div class="server-meta"><span id="kind"></span><button id="favorite" aria-pressed="false"></button></div>
+      <h2 id="server-name"></h2><p id="server-address" class="address"></p>
+      <dl class="metrics">
+        <div><dt data-text="players"></dt><dd id="server-players"></dd></div>
+        <div><dt data-text="ping"></dt><dd id="server-ping"></dd></div>
+        <div><dt data-text="map"></dt><dd id="server-map"></dd></div>
+      </dl>
+      <div class="mods-head"><h3 data-text="workshopMods"></h3><button id="retry-mods" data-text="retry" hidden></button></div>
+      <p id="mod-status" role="status"></p><ul id="mods"></ul>
+      <div class="connect">
+        <label id="password-field" hidden><span data-text="serverPassword"></span><input id="password" type="password" maxlength="128"></label>
+        <button id="download" data-text="installMods" hidden></button>
+        <button id="join" class="primary" data-text="join" disabled></button>
+        <p id="join-status" role="status"></p>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="settings-dialog" class="drawer" aria-labelledby="settings-title">
     <form id="settings-form">
-      <div class="dialog-head"><h2 id="settings-title">Настройки</h2><button type="button" id="close-settings" aria-label="Закрыть настройки">×</button></div>
-      <label for="dayz-directory">Папка DayZ</label>
+      <div class="dialog-head"><h2 id="settings-title" data-text="settings"></h2><button type="button" id="close-settings" data-close="settings-dialog" data-title="close">×</button></div>
+      <label for="dayz-directory" data-text="folder"></label>
       <input id="dayz-directory" type="text" spellcheck="false" autocomplete="off" placeholder="D:\SteamLibrary\steamapps\common\DayZ" required>
-      <p>В Steam откройте свойства DayZ, выберите «Установленные файлы» и нажмите «Обзор». Вставьте путь к открывшейся папке.</p>
+      <p data-text="folderHelp"></p>
+      <label for="profile" data-text="profile"></label>
+      <input id="profile" type="text" maxlength="32" autocomplete="off">
+      <div class="checks">
+        <label><input id="no-splash" type="checkbox"><span data-text="noSplash"></span></label>
+        <label><input id="no-pause" type="checkbox"><span data-text="noPause"></span></label>
+        <label><input id="windowed" type="checkbox"><span data-text="windowed"></span></label>
+      </div>
       <p id="settings-status" role="alert"></p>
-      <button class="primary" type="submit">Сохранить</button>
+      <button class="primary" type="submit" data-text="save"></button>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title" data-text="unsubscribe"></h2><p id="confirm-copy"></p>
+      <div class="confirm-actions"><button value="cancel" data-text="cancel"></button><button class="primary" value="yes" data-text="unsubscribe"></button></div>
     </form>
   </dialog>
 </body>

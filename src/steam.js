@@ -1,13 +1,14 @@
 const path = require('node:path');
 const koffi = require('koffi');
 const { setTimeout: delay } = require('node:timers/promises');
-const { classify, decodeMods, mergeServer } = require('./domain');
+const { classify, decodeMods, endpoint, mergeServer, referenceTargets, titleKey } = require('./domain');
 
 const APP = 221100;
 const PTR = koffi.pointer('void');
 const listEvent = koffi.proto('void ListEvent(void *self, void *request, int value)');
 const ruleEvent = koffi.proto('void RuleEvent(void *self, void *key, void *value)');
 const ruleEnd = koffi.proto('void RuleEnd(void *self)');
+const pingEvent = koffi.proto('void PingEvent(void *self, void *details)');
 const text = size => koffi.array('char', size, 'String');
 const ServerItem = koffi.struct({
   port: 'uint16_t', queryPort: 'uint16_t', ip: 'uint32_t',
@@ -38,6 +39,22 @@ function callbacks(entries) {
 const fromIp = address => [24, 16, 8, 0].map(shift => (address >>> shift) & 255).join('.');
 const toIp = ip => ip.split('.').reduce((number, octet) => number * 256 + Number(octet), 0);
 
+function serverRow(details) {
+  if (!details) return null;
+  const row = koffi.decode(details, ServerItem);
+  if (!row.ip || !row.queryPort || !row.port ||
+      (row.appId !== APP && row.directory.toLowerCase() !== 'dayz')) return null;
+  const ip = fromIp(row.ip);
+  return {
+    id: endpoint(ip, row.port), ip, port: row.port, queryPort: row.queryPort,
+    name: row.name.trim() || ip, map: row.map, version: String(row.version || ''),
+    ping: Math.max(0, row.ping), players: row.players, slots: row.slots, bots: row.bots, password: row.password,
+    time: row.tags.match(/(?:^|,)(\d{1,2}:\d{2})(?:,|$)/u)?.[1] || '',
+    firstPerson: Number(String(row.version).slice(0, 3)) >= 130 ? !row.tags.split(',').includes('no3rd') : row.tags.split(',').includes('no3rd'),
+    ...classify(row.tags),
+  };
+}
+
 class Steam {
   constructor(directory) {
     const dll = koffi.load(path.join(directory, 'steam_api64.dll'));
@@ -58,12 +75,16 @@ class Steam {
       requestList: 'void *SteamAPI_ISteamMatchmakingServers_RequestInternetServerList(void *, uint32_t, void *, uint32_t, void *)',
       releaseList: 'void SteamAPI_ISteamMatchmakingServers_ReleaseRequest(void *, void *)',
       serverDetail: 'void *SteamAPI_ISteamMatchmakingServers_GetServerDetails(void *, void *, int)',
+      requestPing: 'int SteamAPI_ISteamMatchmakingServers_PingServer(void *, uint32_t, uint16_t, void *)',
       requestRules: 'int SteamAPI_ISteamMatchmakingServers_ServerRules(void *, uint32_t, uint16_t, void *)',
       cancelRules: 'void SteamAPI_ISteamMatchmakingServers_CancelServerQuery(void *, int)',
       state: 'uint32_t SteamAPI_ISteamUGC_GetItemState(void *, uint64_t)',
       install: 'bool SteamAPI_ISteamUGC_GetItemInstallInfo(void *, uint64_t, void *, void *, uint32_t, void *)',
       subscribe: 'uint64_t SteamAPI_ISteamUGC_SubscribeItem(void *, uint64_t)',
       download: 'bool SteamAPI_ISteamUGC_DownloadItem(void *, uint64_t, bool)',
+      subscribedCount: 'uint32_t SteamAPI_ISteamUGC_GetNumSubscribedItems(void *, bool)',
+      subscribedItems: 'uint32_t SteamAPI_ISteamUGC_GetSubscribedItems(void *, void *, uint32_t, bool)',
+      unsubscribe: 'uint64_t SteamAPI_ISteamUGC_UnsubscribeItem(void *, uint64_t)',
     };
     for (const [name, signature] of Object.entries(functions)) this[name] = dll.func(signature);
 
@@ -79,22 +100,48 @@ class Steam {
     this.timer = setInterval(() => this.pump(), 25);
   }
 
-  async catalog(onProgress) {
+  async catalog(onProgress, referenceRequest) {
     // A large Internet request can spend its whole response budget on community servers.
     // A separate filtered request keeps the official hive visible while the rest arrives.
     const merged = new Map();
+    const attempted = new Set();
+    let reference = [];
+    let probing;
     const report = rows => {
       for (const row of rows) mergeServer(merged, row);
       onProgress([...merged.values()]);
     };
+    const probeMissing = () => {
+      if (probing || !reference.length || attempted.size >= 24) return;
+      const targets = referenceTargets([...merged.values()], reference)
+        .filter(row => !attempted.has(row.id)).slice(0, Math.min(4, 24 - attempted.size));
+      if (!targets.length) return;
+      for (const target of targets) attempted.add(target.id);
+      probing = Promise.all(targets.map(target => this.ping(target).catch(() => null))).then(rows => {
+        report(rows.filter(Boolean));
+      }).finally(() => {
+        probing = null;
+        probeMissing();
+      });
+    };
+    const known = Promise.resolve(referenceRequest).then(rows => {
+      reference = rows || [];
+      probeMissing();
+    });
+    const progress = rows => {
+      report(rows);
+      probeMissing();
+    };
     const results = await Promise.allSettled([
-      this.servers(['gametagsnor', 'external,privHive'], 25_000, report),
-      this.servers(null, 120_000, report),
+      this.servers(['gametagsnor', 'external,privHive'], 25_000, progress),
+      this.servers(null, 120_000, progress),
     ]);
     if (results.every(result => result.status === 'rejected')) throw results[1].reason;
     for (const result of results) {
-      if (result.status === 'fulfilled') report(result.value.rows);
+      if (result.status === 'fulfilled') progress(result.value.rows);
     }
+    await known;
+    while (probing) await probing;
     const partial = results.some(result => result.status === 'rejected' || result.value.partial);
     return { rows: [...merged.values()], partial };
   }
@@ -107,17 +154,8 @@ class Steam {
     const response = callbacks([
       [listEvent, (_self, request, index) => {
         try {
-          const details = this.serverDetail(this.matchmaking, request, index);
-          if (!details) return;
-          const row = koffi.decode(details, ServerItem);
-          if (!row.responded || !row.ip || !row.queryPort || !row.port ||
-              (row.appId !== APP && row.directory.toLowerCase() !== 'dayz')) return;
-          mergeServer(rows, {
-            ip: fromIp(row.ip), port: row.port, queryPort: row.queryPort,
-            name: row.name.trim() || fromIp(row.ip), map: row.map, version: String(row.version || ''),
-            ping: Math.max(0, row.ping), players: row.players, slots: row.slots, password: row.password,
-            ...classify(row.tags),
-          });
+          const row = serverRow(this.serverDetail(this.matchmaking, request, index));
+          if (row) mergeServer(rows, row);
         } catch (error) {
           failure = error;
         }
@@ -156,6 +194,30 @@ class Steam {
       response.dispose();
       if (filters) koffi.free(filters);
       if (pair) koffi.free(pair);
+    }
+  }
+
+  async ping(target) {
+    if (!Number.isInteger(target.queryPort) || target.queryPort < 1 || target.queryPort > 65535) return null;
+    let complete = false;
+    let row;
+    let handle = -1;
+    const response = callbacks([
+      [pingEvent, (_self, details) => {
+        try { row = serverRow(details); } catch {}
+        complete = true;
+      }],
+      [ruleEnd, () => { complete = true; }],
+    ]);
+    try {
+      handle = this.requestPing(this.matchmaking, toIp(target.ip), target.queryPort, response.object);
+      if (handle === -1) return null;
+      const deadline = Date.now() + 4500;
+      while (!complete && Date.now() < deadline) await delay(75);
+      return row?.id === target.id && titleKey(row) === titleKey(target) ? row : null;
+    } finally {
+      if (!complete && handle !== -1) this.cancelRules(this.matchmaking, handle);
+      response.dispose();
     }
   }
 
@@ -201,11 +263,22 @@ class Steam {
     const bits = this.state(this.workshop, id);
     const downloading = Boolean(bits & (16 | 32));
     const buffer = Buffer.alloc(32_768);
+    const size = Buffer.alloc(8);
+    const timestamp = Buffer.alloc(4);
     const success = !(bits & (8 | 16 | 32)) && Boolean(bits & 4) &&
-      this.install(this.workshop, id, Buffer.alloc(8), buffer, buffer.length, Buffer.alloc(4));
+      this.install(this.workshop, id, size, buffer, buffer.length, timestamp);
     const end = buffer.indexOf(0);
     const directory = success && end > 0 ? buffer.toString('utf8', 0, end) : '';
-    return { id: mod.id, name: mod.name, directory, updating: downloading, subscribed: Boolean(bits & 1) };
+    return { id: mod.id, name: mod.name, directory, updating: downloading, subscribed: Boolean(bits & 1),
+      bytes: Number(size.readBigUInt64LE()), updated: timestamp.readUInt32LE() * 1000 };
+  }
+
+  subscriptions() {
+    const count = this.subscribedCount(this.workshop, true);
+    if (!count || count > 100_000) return [];
+    const ids = Buffer.alloc(count * 8);
+    const copied = this.subscribedItems(this.workshop, ids, count, true);
+    return Array.from({ length: Math.min(count, copied) }, (_, index) => String(ids.readBigUInt64LE(index * 8)));
   }
 
   queue(mod) {
