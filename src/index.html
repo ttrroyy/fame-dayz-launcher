@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>FDZL</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand">FDZL</div>
+    <div class="window-actions">
+      <button class="window-button" data-window="minimize" title="Свернуть" aria-label="Свернуть">−</button>
+      <button class="window-button" data-window="maximize" title="Развернуть или восстановить" aria-label="Развернуть или восстановить">□</button>
+      <button class="window-button close" data-window="close" title="Закрыть" aria-label="Закрыть">×</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="directory" aria-labelledby="directory-title">
+      <div class="directory-head">
+        <div>
+          <h1 id="directory-title">Серверы</h1>
+          <p id="status" role="status">Проверяем установку DayZ…</p>
+        </div>
+        <div class="actions">
+          <button id="settings">Настройки</button>
+          <button id="refresh">Обновить</button>
+        </div>
+      </div>
+      <div class="scopes" aria-label="Тип сервера">
+        <button data-scope="all" aria-pressed="true">Все <span id="count-all">0</span></button>
+        <button data-scope="official" aria-pressed="false">Официальные <span id="count-official">0</span></button>
+        <button data-scope="community" aria-pressed="false">Сообщество <span id="count-community">0</span></button>
+        <button data-scope="saved" aria-pressed="false">Избранное <span id="count-saved">0</span></button>
+      </div>
+      <div class="filterbar">
+        <input id="search" type="search" autocomplete="off" aria-label="Поиск серверов" placeholder="Название, карта или IP">
+        <select id="map" aria-label="Фильтр по карте"><option value="">Все карты</option></select>
+        <label class="toggle"><input type="checkbox" id="live"> С игроками</label>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr>
+            <th scope="col"><button data-sort="name">Название</button></th>
+            <th scope="col"><button data-sort="map">Карта</button></th>
+            <th scope="col" class="number" aria-sort="descending"><button data-sort="players">Игроки</button></th>
+            <th scope="col" class="number"><button data-sort="ping">Пинг</button></th>
+          </tr></thead>
+          <tbody id="servers"></tbody>
+        </table>
+        <div id="empty" class="empty">
+          <h2 id="empty-title">Каталог Steam</h2>
+          <p id="empty-copy">Список появится после подключения к Steam.</p>
+          <button id="empty-settings" hidden>Открыть настройки</button>
+        </div>
+      </div>
+      <footer class="pagination">
+        <span id="range">0 серверов</span>
+        <div class="actions">
+          <button id="previous" aria-label="Предыдущая страница">‹</button>
+          <button id="next" aria-label="Следующая страница">›</button>
+        </div>
+      </footer>
+    </section>
+    <aside id="details" class="details" aria-labelledby="details-title">
+      <div id="unselected" class="details-empty">
+        <h2 id="details-title">Выберите сервер</h2>
+        <p>Здесь появятся адрес, список модов Workshop и кнопка подключения.</p>
+      </div>
+      <section id="selection" hidden>
+        <div class="server-meta"><span id="kind"></span><button id="favorite" aria-pressed="false">В избранное</button></div>
+        <h2 id="server-name"></h2>
+        <div id="server-address" class="address"></div>
+        <dl class="metrics">
+          <div><dt>Игроки</dt><dd id="server-players"></dd></div>
+          <div><dt>Пинг</dt><dd id="server-ping"></dd></div>
+          <div><dt>Карта</dt><dd id="server-map"></dd></div>
+        </dl>
+        <div class="mods-head"><h3>Моды Workshop</h3><button id="retry-mods" hidden>Повторить</button></div>
+        <p id="mod-status" role="status"></p>
+        <ul id="mods"></ul>
+        <div class="connect">
+          <label id="password-field" hidden>Пароль сервера<input id="password" type="password" maxlength="128"></label>
+          <button id="download" hidden>Установить моды</button>
+          <button id="join" class="primary" disabled>Подключиться</button>
+          <p id="join-status" role="status"></p>
+        </div>
+      </section>
+    </aside>
+  </main>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <div class="dialog-head"><h2 id="settings-title">Настройки</h2><button type="button" id="close-settings" aria-label="Закрыть настройки">×</button></div>
+      <label for="dayz-directory">Папка DayZ</label>
+      <input id="dayz-directory" type="text" spellcheck="false" autocomplete="off" placeholder="D:\SteamLibrary\steamapps\common\DayZ" required>
+      <p>В Steam откройте свойства DayZ, выберите «Установленные файлы» и нажмите «Обзор». Вставьте путь к открывшейся папке.</p>
+      <p id="settings-status" role="alert"></p>
+      <button class="primary" type="submit">Сохранить</button>
+    </form>
+  </dialog>
+</body>
+</html>

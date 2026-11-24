@@ -1,0 +1,47 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { classify, mergeServer, decodeMods, launchArguments } = require('../src/domain');
+
+test('catalog deduplicates by game port and preserves the better ping', () => {
+  const catalog = new Map();
+  const server = { ip: '192.0.2.1', port: 2302, queryPort: 27016, ping: 40, name: 'Same name' };
+  mergeServer(catalog, server);
+  mergeServer(catalog, { ...server, queryPort: 27018, ping: 25 });
+  mergeServer(catalog, { ...server, port: 2402 });
+  assert.equal(catalog.size, 2);
+  assert.equal(catalog.get('192.0.2.1:2302').queryPort, 27018);
+  assert.equal(catalog.get('192.0.2.1:2402').name, 'Same name');
+});
+
+test('community tags take precedence over the claimed shard', () => {
+  assert.deepEqual(classify('battleye,shard123,lqs0'), { official: true, modded: false });
+  assert.deepEqual(classify('external,privHive,shard123,mod'), { official: false, modded: true });
+  assert.equal(classify('').official, false);
+});
+
+test('Workshop rules preserve load order and 64-bit IDs across packet chunks', () => {
+  const workshopId = Buffer.alloc(8);
+  workshopId.writeBigUInt64LE(9007199254740995n);
+  const packed = Buffer.concat([
+    Buffer.from([2, 0, 6, 0, 255, 0, 1, 0, 0, 0, 0, 0, 2]),
+    Buffer.from([0, 0, 0, 0, 0x18]), workshopId, Buffer.from([2]), Buffer.from('CF'),
+    Buffer.from([0, 0, 0, 0, 2, 42, 1, 4]), Buffer.from('Dabs'),
+    Buffer.from([1, 3]), Buffer.from('bik'),
+  ]);
+  const escapes = { 0: [1, 2], 1: [1, 1], 255: [1, 3] };
+  const encoded = Buffer.from([...packed].flatMap(byte => escapes[byte] || [byte]));
+  assert.deepEqual(decodeMods(new Map([[2, encoded.subarray(9)], [1, encoded.subarray(0, 9)]])), [
+    { id: '9007199254740995', name: 'CF' }, { id: '298', name: 'Dabs' },
+  ]);
+  assert.throws(() => decodeMods(new Map([[1, encoded.subarray(0, -1)]])), /не полностью/u);
+});
+
+test('BattlEye arguments use the game port and preserve Workshop order', () => {
+  const server = { ip: '192.0.2.1', port: 2302, queryPort: 27016 };
+  assert.deepEqual(launchArguments(server, ['D:\\Steam Library\\1', 'D:\\Steam Library\\2'], 'server pass'), [
+    '0', '1', '0', '-exe', 'DayZ_x64.exe', '-connect=192.0.2.1', '-port=2302', '-nosplash',
+    '-password=server pass', '-mod=D:\\Steam Library\\1;D:\\Steam Library\\2',
+  ]);
+  assert.throws(() => launchArguments({ ...server, port: 0 }, [], ''), /IPv4/u);
+  assert.throws(() => launchArguments(server, ['D:\\invalid;name'], ''), /недопустимый/u);
+});
