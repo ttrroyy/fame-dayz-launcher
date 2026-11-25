@@ -145,6 +145,7 @@ tbody tr:not(.spacer-row):hover { background: #222225; }
 .click-row:has(.row-name:focus-visible) { outline: 1px solid #777781; outline-offset: -1px; }
 .click-row .row-name:focus-visible { outline: 0; }
 .checkbox-cell, .library th:first-child { text-align: center; }
+.servers tbody td:nth-child(3), .servers tbody td:nth-child(4) { text-align: center; }
 .checkbox-cell input { vertical-align: middle; }
 .row-name strong, .row-name small, .cell-ellipsis { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-name small { margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 400; }

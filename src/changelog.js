@@ -1,5 +1,13 @@
 const changelog = [
   {
+    version: '0.3.3',
+    changes: [
+      ['Пинг отображается после прямого UDP-ответа. Дата и карта выровнены по заголовкам.',
+        'Latency is displayed after a direct UDP response. Date and map values align with their headers.',
+        'Пінг відображається після прямої відповіді UDP. Дата й карта вирівняні за заголовками.'],
+    ],
+  },
+  {
     version: '0.3.2',
     changes: [
       ['FDZL запускает Steam, если клиент закрыт.',

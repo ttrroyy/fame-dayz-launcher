@@ -105,7 +105,8 @@ const label = (id, text) => { $(id).textContent = text; };
 const show = (id, visible) => { $(id).hidden = !visible; };
 const fmt = value => numberFormat.format(value);
 const population = row => row.players + ' / ' + row.slots;
-const ping = row => Number.isFinite(row.ping) ? row.ping + ' ' + tr('ms') : '—';
+const measuredPing = row => row.pingSource === 'udp' && Number.isFinite(row.ping);
+const ping = row => measuredPing(row) ? row.ping + ' ' + tr('ms') : '—';
 const mapName = value => mapNames[value.toLowerCase()] || value;
 const modCount = row => modSummaries.get(row.id)?.count ?? row.modCount ?? (row.modded ? null : 0);
 
@@ -197,7 +198,7 @@ function updateServerList(anchor, remainder = 0) {
     if (populated && !row.players || unlocked && row.password || notFull && row.players >= row.slots) return false;
     if (mods && (mods === 'modded') !== row.modded || camera && (camera === '1') !== row.firstPerson) return false;
     if (query && ![row.name, row.map, mapName(row.map), row.id].some(value => value.toLowerCase().includes(query))) return false;
-    if (maxPing && (!Number.isFinite(row.ping) || row.ping > maxPing)) {
+    if (maxPing && (!measuredPing(row) || row.ping > maxPing)) {
       if (row.pingSource !== 'udp' && !row.offline) pendingPingRows.push(row);
       return false;
     }
@@ -210,8 +211,9 @@ function updateServerList(anchor, remainder = 0) {
   };
   visibleRows.sort((a, b) => {
     let order;
-    if (sort === 'ping' && Number.isFinite(a.ping) !== Number.isFinite(b.ping)) {
-      return Number.isFinite(a.ping) ? -1 : 1;
+    if (sort === 'ping') {
+      if (measuredPing(a) !== measuredPing(b)) return measuredPing(a) ? -1 : 1;
+      if (!measuredPing(a)) return collator.compare(a.name, b.name);
     }
     if (sort === 'modCount') {
       const first = modCount(a);
@@ -328,7 +330,7 @@ function serverRow(server) {
   cell(row, count === null ? '—' : fmt(count), 'numeric muted').title =
     count === null ? tr('modCountUnknown') : tr('modCount', fmt(count));
   const pingCell = cell(row, ping(server), 'numeric');
-  pingCell.title = tr(!Number.isFinite(server.ping) ? 'pendingPing' : server.pingSource === 'udp' ? 'directPing' : 'steamPing');
+  pingCell.title = tr(measuredPing(server) ? 'directPing' : 'pendingPing');
   const actions = row.insertCell();
   actions.className = 'row-actions';
   const reload = iconButton('refresh', tr('refresh'), () => refreshOne(server, reload));
