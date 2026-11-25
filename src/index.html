@@ -15,17 +15,19 @@
     <div class="brand"><img src="fdzl.png" width="31" height="31" alt="FDZL"><span id="status" role="status"></span></div>
     <div class="window-actions">
       <details id="language">
-        <summary id="language-current" data-title="language"><span class="flag flag-ru" aria-hidden="true"></span><span>RU</span></summary>
+        <summary id="language-current" data-title="language"><span class="flag flag-ru" aria-hidden="true"></span><span id="language-name">Русский</span><span class="icon" data-icon="chevron" aria-hidden="true"></span></summary>
         <div class="language-menu">
           <button data-lang="ru" lang="ru"><span class="flag flag-ru" aria-hidden="true"></span> Русский</button>
           <button data-lang="en" lang="en"><span class="flag flag-en" aria-hidden="true"></span> English</button>
           <button data-lang="uk" lang="uk"><span class="flag flag-uk" aria-hidden="true"></span> Українська</button>
         </div>
       </details>
-      <button id="settings" class="top-button" data-text="settings"></button>
-      <button class="window-button" data-window="minimize" data-title="minimize">−</button>
-      <button class="window-button" data-window="maximize" data-title="maximize">□</button>
-      <button class="window-button close" data-window="close" data-title="close">×</button>
+      <button id="settings" class="top-button" data-title="settings"><span class="icon" data-icon="settings" aria-hidden="true"></span><span data-text="settings"></span></button>
+      <div class="window-controls">
+        <button class="window-button" data-window="minimize" data-title="minimize"><span class="icon" data-icon="minimize" aria-hidden="true"></span></button>
+        <button class="window-button" data-window="maximize" data-title="maximize"><span class="icon" data-icon="maximize" aria-hidden="true"></span></button>
+        <button class="window-button close" data-window="close" data-title="close"><span class="icon" data-icon="close" aria-hidden="true"></span></button>
+      </div>
     </div>
   </header>
   <nav class="tabs" aria-label="FDZL">
@@ -65,13 +67,13 @@
           <table class="servers">
             <colgroup><col class="col-star"><col><col class="col-played"><col class="col-map"><col class="col-players"><col class="col-mods"><col class="col-ping"><col class="col-actions"></colgroup>
             <thead><tr>
-              <th scope="col"><button class="symbol" data-sort="favorite" data-title="favorites">☆</button></th>
+              <th scope="col"><button class="symbol" data-sort="favorite" data-title="favorites"><span class="icon" data-icon="favorite" aria-hidden="true"></span></button></th>
               <th scope="col"><button data-sort="name" data-text="name"></button></th>
-              <th scope="col"><button data-sort="played" data-text="playedShort"></button></th>
-              <th scope="col"><button data-sort="map" data-text="map"></button></th>
-              <th scope="col" class="numeric" aria-sort="descending"><button data-sort="players" data-text="players"></button></th>
-              <th scope="col" class="numeric"><button data-sort="modded" data-text="mods"></button></th>
-              <th scope="col" class="numeric"><button data-sort="ping" data-text="ping"></button></th>
+              <th scope="col"><button data-sort="played" data-title="playedShort"><span class="icon" data-icon="clock" aria-hidden="true"></span></button></th>
+              <th scope="col"><button data-sort="map" data-title="map"><span class="icon" data-icon="map" aria-hidden="true"></span><span data-text="map"></span></button></th>
+              <th scope="col" class="numeric" aria-sort="descending"><button data-sort="players" data-title="players"><span class="icon" data-icon="players" aria-hidden="true"></span></button></th>
+              <th scope="col" class="numeric"><button data-sort="modCount" data-title="mods"><span class="icon" data-icon="box" aria-hidden="true"></span></button></th>
+              <th scope="col" class="numeric"><button data-sort="ping" data-title="ping"><span class="icon" data-icon="signal" aria-hidden="true"></span></button></th>
               <th scope="col"><span class="sr-only" data-text="actions"></span></th>
             </tr></thead>
             <tbody id="servers"></tbody>
@@ -112,7 +114,7 @@
     </section>
   </main>
   <dialog id="server-dialog" class="drawer" aria-labelledby="server-name">
-    <div class="dialog-head"><h2 data-text="server"></h2><button type="button" data-close="server-dialog" data-title="close">×</button></div>
+    <div class="dialog-head"><button type="button" data-close="server-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 data-text="server"></h2></div>
     <section id="selection">
       <div class="server-meta"><span id="kind"></span><button id="favorite" aria-pressed="false"></button></div>
       <h2 id="server-name"></h2><p id="server-address" class="address"></p>
@@ -133,16 +135,20 @@
   </dialog>
   <dialog id="settings-dialog" class="drawer" aria-labelledby="settings-title">
     <form id="settings-form">
-      <div class="dialog-head"><h2 id="settings-title" data-text="settings"></h2><button type="button" id="close-settings" data-close="settings-dialog" data-title="close">×</button></div>
-      <label for="dayz-directory" data-text="folder"></label>
-      <input id="dayz-directory" type="text" spellcheck="false" autocomplete="off" placeholder="D:\SteamLibrary\steamapps\common\DayZ" required>
-      <p data-text="folderHelp"></p>
-      <label for="profile" data-text="profile"></label>
-      <input id="profile" type="text" maxlength="32" autocomplete="off">
-      <div class="checks">
-        <label><input id="no-splash" type="checkbox"><span data-text="noSplash"></span></label>
-        <label><input id="no-pause" type="checkbox"><span data-text="noPause"></span></label>
-        <label><input id="windowed" type="checkbox"><span data-text="windowed"></span></label>
+      <div class="dialog-head"><button type="button" id="close-settings" data-close="settings-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="settings-title" data-text="settings"></h2></div>
+      <div class="setting-block">
+        <label for="dayz-directory" data-text="folder"></label>
+        <input id="dayz-directory" type="text" spellcheck="false" autocomplete="off" placeholder="D:\SteamLibrary\steamapps\common\DayZ" required>
+        <p data-text="folderHelp"></p>
+      </div>
+      <div class="setting-block">
+        <label for="profile" data-text="profile"></label>
+        <input id="profile" type="text" maxlength="32" autocomplete="off">
+        <div class="checks setting-options">
+          <label><input id="no-splash" type="checkbox"><span data-text="noSplash"></span></label>
+          <label><input id="no-pause" type="checkbox"><span data-text="noPause"></span></label>
+          <label><input id="windowed" type="checkbox"><span data-text="windowed"></span></label>
+        </div>
       </div>
       <p id="settings-status" role="alert"></p>
       <button class="primary" type="submit" data-text="save"></button>

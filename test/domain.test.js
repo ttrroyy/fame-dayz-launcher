@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { classify, mergeServer, filterCatalog, referenceTargets, decodeMods, launchArguments } = require('../src/domain');
+const { classify, mergeServer, filterCatalog, catalogWithReference, referenceTargets, decodeMods, launchArguments } = require('../src/domain');
 
 test('catalog deduplicates by game port and preserves the better ping', () => {
   const catalog = new Map();
@@ -33,6 +33,16 @@ test('clone filtering keeps the matching address and distinct community instance
   assert.deepEqual(filterCatalog([clone], [], true), []);
   assert.deepEqual(filterCatalog([otherInstance]), [otherInstance]);
   assert.deepEqual(filterCatalog([{ ...otherInstance, bots: 110 }, { ...base, players: 128 }]), []);
+});
+
+test('catalog supplements missing community addresses without reviving a rejected live row', () => {
+  const seed = { id: '192.0.2.1:2302', name: 'Community', map: 'enoch', players: 40, slots: 60, provisional: true };
+  const clone = { id: '192.0.2.2:2302', name: seed.name, map: seed.map, players: 127, slots: 127, bots: 127 };
+  assert.deepEqual(catalogWithReference([clone], [seed, seed], new Map(), false), [seed]);
+  assert.deepEqual(catalogWithReference([{ ...seed, bots: 40 }], [seed], new Map(), false), []);
+  const live = { ...seed, provisional: false, ping: 22, modded: false };
+  const result = catalogWithReference([], [seed], new Map([[seed.id, live]]), false);
+  assert.deepEqual(result, [{ ...live, modCount: 0 }]);
 });
 
 test('Workshop rules preserve load order and 64-bit IDs across packet chunks', () => {

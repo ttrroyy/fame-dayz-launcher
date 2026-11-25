@@ -1,8 +1,15 @@
 const $ = id => document.getElementById(id);
 const api = window.fdzl;
 const langs = ['ru', 'en', 'uk'];
+const languageNames = { ru: 'Русский', en: 'English', uk: 'Українська' };
 const locale = { ru: 'ru-RU', en: 'en-GB', uk: 'uk-UA' };
-const rowHeight = 43;
+const rowHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row-height'));
+const mapNames = { chernarusplus: 'Chernarus', enoch: 'Livonia', sakhal: 'Sakhal', nasdara: 'Nasdara' };
+const modSummaries = new Map();
+const checkedSummaries = new Set();
+const checkedPings = new Set();
+let summaryTimer;
+let summaryBusy = false;
 let language = localStorage.getItem('fdzl-language') || 'ru';
 if (!langs.includes(language)) language = 'ru';
 let numberFormat;
@@ -60,7 +67,9 @@ const label = (id, text) => { $(id).textContent = text; };
 const show = (id, visible) => { $(id).hidden = !visible; };
 const fmt = value => numberFormat.format(value);
 const population = row => row.players + ' / ' + row.slots;
-const ping = row => row.ping + ' ' + tr('ms');
+const ping = row => Number.isFinite(row.ping) ? row.ping + ' ' + tr('ms') : '—';
+const mapName = value => mapNames[value.toLowerCase()] || value;
+const modCount = row => modSummaries.get(row.id)?.count ?? row.modCount ?? (row.modded ? null : 0);
 
 function setLanguage(next) {
   language = next;
@@ -77,7 +86,7 @@ function setLanguage(next) {
   for (const element of document.querySelectorAll('[data-placeholder]')) element.placeholder = tr(element.dataset.placeholder);
   const current = $('language-current');
   current.firstElementChild.className = 'flag flag-' + next;
-  current.lastElementChild.textContent = next.toUpperCase();
+  label('language-name', languageNames[next]);
   for (const button of document.querySelectorAll('[data-lang]')) {
     button.setAttribute('aria-pressed', String(button.dataset.lang === next));
   }
@@ -97,7 +106,7 @@ function updateOptions() {
     const values = [...new Set(rows.map(row => row[key]).filter(Boolean))].sort(collator.compare);
     if (control.options.length !== values.length + 1 ||
         values.some((value, index) => control.options[index + 1].value !== value)) {
-      control.replaceChildren(new Option(tr('any'), ''), ...values.map(value => new Option(value, value)));
+      control.replaceChildren(new Option(tr('any'), ''), ...values.map(value => new Option(id === 'map' ? mapName(value) : value, value)));
       control.value = values.includes(selectedValue) ? selectedValue : '';
     } else {
       control.options[0].textContent = tr('any');
@@ -131,10 +140,11 @@ function updateServerList() {
   visibleRows = rows.filter(row => {
     if (scope === 'official' && !row.official || scope === 'community' && row.official) return false;
     if (saved && !favorites.has(row.id) || recent && !played[row.id]) return false;
-    if (map && row.map !== map || version && row.version !== version || maxPing && row.ping > maxPing) return false;
+    if (map && row.map !== map || version && row.version !== version ||
+        maxPing && (!Number.isFinite(row.ping) || row.ping > maxPing)) return false;
     if (populated && !row.players || unlocked && row.password || notFull && row.players >= row.slots) return false;
     if (mods && (mods === 'modded') !== row.modded || camera && (camera === '1') !== row.firstPerson) return false;
-    return !query || [row.name, row.map, row.id].some(value => value.toLowerCase().includes(query));
+    return !query || [row.name, row.map, mapName(row.map), row.id].some(value => value.toLowerCase().includes(query));
   });
   const score = (row, key) => {
     if (key === 'favorite') return Number(favorites.has(row.id));
@@ -142,7 +152,18 @@ function updateServerList() {
     return row[key];
   };
   visibleRows.sort((a, b) => {
-    const order = sort === 'name' || sort === 'map' ? collator.compare(a[sort], b[sort]) : score(a, sort) - score(b, sort);
+    let order;
+    if (sort === 'ping' && Number.isFinite(a.ping) !== Number.isFinite(b.ping)) {
+      return Number.isFinite(a.ping) ? -1 : 1;
+    }
+    if (sort === 'modCount') {
+      const first = modCount(a);
+      const second = modCount(b);
+      if ((first === null) !== (second === null)) return first === null ? 1 : -1;
+      order = (first ?? 0) - (second ?? 0);
+    } else {
+      order = sort === 'name' || sort === 'map' ? collator.compare(a[sort], b[sort]) : score(a, sort) - score(b, sort);
+    }
     return (descending ? -order : order) || collator.compare(a.name, b.name);
   });
   const official = rows.reduce((count, row) => count + Number(row.official), 0);
@@ -171,6 +192,16 @@ function button(text, description, action, className = 'symbol') {
   return element;
 }
 
+function iconButton(icon, description, action, className) {
+  const control = button('', description, action, className);
+  const glyph = document.createElement('span');
+  glyph.className = 'icon';
+  glyph.dataset.icon = icon;
+  glyph.setAttribute('aria-hidden', 'true');
+  control.append(glyph);
+  return control;
+}
+
 function cell(row, text, className) {
   const target = row.insertCell();
   target.textContent = text;
@@ -181,7 +212,8 @@ function cell(row, text, className) {
 function serverRow(server) {
   const row = document.createElement('tr');
   row.dataset.id = server.id;
-  const star = button(favorites.has(server.id) ? '★' : '☆', tr(favorites.has(server.id) ? 'favorited' : 'favorite'), () => toggleFavorite(server.id));
+  const saved = favorites.has(server.id);
+  const star = iconButton(saved ? 'favorited' : 'favorite', tr(saved ? 'favorited' : 'favorite'), () => toggleFavorite(server.id));
   star.dataset.key = 'favorite';
   star.setAttribute('aria-pressed', String(favorites.has(server.id)));
   row.insertCell().append(star);
@@ -190,23 +222,28 @@ function serverRow(server) {
   const title = document.createElement('strong');
   title.textContent = server.name;
   const sub = document.createElement('small');
-  sub.textContent = server.id + (server.password ? ' · ' + tr('serverPassword') : '');
+  const names = (modSummaries.get(server.id)?.names || server.modNames || []).filter(Boolean);
+  sub.textContent = [server.id, server.password ? tr('serverPassword') : '', names.join(', ')].filter(Boolean).join(' · ');
+  name.title = server.name + ' · ' + sub.textContent;
   name.append(title, sub);
   row.insertCell().append(name);
   cell(row, played[server.id] ? dateFormat.format(played[server.id]) : '—', 'muted');
   const map = document.createElement('span');
   map.className = 'cell-ellipsis';
-  map.textContent = [server.map, server.time].filter(Boolean).join(' · ') || '—';
+  map.textContent = [mapName(server.map), server.time].filter(Boolean).join(' · ') || '—';
   map.title = map.textContent;
   row.insertCell().append(map);
   cell(row, population(server), 'numeric');
-  cell(row, server.modded ? '◆' : '—', 'numeric muted').title = tr(server.modded ? 'modded' : 'vanilla');
-  cell(row, ping(server), 'numeric');
+  const count = modCount(server);
+  cell(row, count === null ? '—' : fmt(count), 'numeric muted').title =
+    count === null ? tr('modCountUnknown') : tr('modCount', fmt(count));
+  const pingCell = cell(row, ping(server), 'numeric');
+  if (!Number.isFinite(server.ping)) pingCell.title = tr('pendingPing');
   const actions = row.insertCell();
   actions.className = 'row-actions';
-  const reload = button('⟳', tr('refresh'), () => refreshOne(server, reload));
+  const reload = iconButton('refresh', tr('refresh'), () => refreshOne(server, reload));
   reload.dataset.key = 'refresh';
-  const join = button('▶', tr('join'), () => openServer(server), 'symbol play');
+  const join = iconButton('play', tr('join'), () => openServer(server), 'symbol play');
   join.dataset.key = 'join';
   actions.append(reload, join);
   return row;
@@ -236,9 +273,9 @@ function libraryRow(mod) {
   cell(row, mod.updated ? dateFormat.format(mod.updated) : '—', 'muted');
   const actions = row.insertCell();
   actions.className = 'row-actions';
-  const reload = button('⟳', tr('refresh'), () => libraryAction('download', mod));
-  const folder = button('▣', tr('openFolder'), () => libraryAction('folder', mod));
-  const remove = button('×', tr('unsubscribe'), () => confirmUnsubscribe(mod));
+  const reload = iconButton('refresh', tr('refresh'), () => libraryAction('download', mod));
+  const folder = iconButton('folder', tr('openFolder'), () => libraryAction('folder', mod));
+  const remove = iconButton('close', tr('unsubscribe'), () => confirmUnsubscribe(mod));
   reload.disabled = mod.updating || libraryState.has(mod.id);
   folder.disabled = !mod.installed;
   actions.append(reload, folder, remove);
@@ -283,6 +320,36 @@ function paint(view, force) {
   }
   spacer((data.length - end) * rowHeight);
   body.replaceChildren(fragment);
+  if (isServers) scheduleVisibleDetails();
+}
+
+function scheduleVisibleDetails() {
+  clearTimeout(summaryTimer);
+  if (tab !== 'servers' || summaryBusy) return;
+  summaryTimer = setTimeout(async () => {
+    if (tab !== 'servers' || summaryBusy) return;
+    const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
+    const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
+    const visible = visibleRows.slice(offset, offset + limit);
+    const pingIds = visible.filter(row => row.provisional && !checkedPings.has(row.id))
+      .slice(0, Math.max(0, Math.min(4, 96 - checkedPings.size))).map(row => row.id);
+    const modIds = visible.filter(row => !row.provisional && modCount(row) === null && !checkedSummaries.has(row.id))
+      .slice(0, Math.max(0, Math.min(4 - pingIds.length, 96 - checkedSummaries.size))).map(row => row.id);
+    if (!pingIds.length && !modIds.length) return;
+    for (const id of pingIds) checkedPings.add(id);
+    for (const id of modIds) checkedSummaries.add(id);
+    summaryBusy = true;
+    const [pings, summaries] = await Promise.all([
+      Promise.allSettled(pingIds.map(id => api.refreshServer(id))),
+      modIds.length ? api.modSummary(modIds).catch(() => []) : [],
+    ]);
+    summaryBusy = false;
+    for (const summary of summaries) modSummaries.set(summary.id, summary);
+    const refreshed = new Map(pings.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value]] : []));
+    if (refreshed.size) setRows(rows.map(row => refreshed.get(row.id) || row));
+    else if (summaries.length) updateServerList();
+    else scheduleVisibleDetails();
+  }, 550);
 }
 
 function resetScrollAndFilter() {
@@ -318,7 +385,7 @@ function updateDetailsHeader() {
   label('server-address', selected.id);
   label('server-players', population(selected));
   label('server-ping', ping(selected));
-  label('server-map', selected.map || '—');
+  label('server-map', mapName(selected.map) || '—');
   show('password-field', selected.password);
 }
 
@@ -367,11 +434,18 @@ async function loadMods() {
   const epoch = revision;
   checkingMods = true;
   try {
+    if (selected.provisional) {
+      const live = await api.refreshServer(selected.id);
+      if (epoch !== revision) return;
+      setRows(rows.map(row => row.id === live.id ? live : row));
+    }
     const result = await api.mods(selected.id);
     if (epoch !== revision) return;
     selectedMods = result;
     modError = null;
     pendingMods = result.some(mod => !mod.installed);
+    modSummaries.set(selected.id, { count: result.length, names: result.slice(0, 6).map(mod => mod.name) });
+    updateServerList();
     renderDetails();
   } catch (error) {
     if (epoch !== revision) return;
@@ -387,6 +461,9 @@ async function loadMods() {
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
+  checkedSummaries.clear();
+  checkedPings.clear();
+  modSummaries.clear();
   catalogError = null;
   $('refresh').disabled = true;
   updateServerList();
@@ -468,6 +545,9 @@ function openSettings() {
 }
 
 for (const control of document.querySelectorAll('[data-window]')) control.onclick = () => api.window(control.dataset.window);
+api.onWindowMaximized(maximized => {
+  document.querySelector('[data-window="maximize"] .icon').dataset.icon = maximized ? 'restore' : 'maximize';
+});
 for (const control of document.querySelectorAll('[data-close]')) control.onclick = () => $(control.dataset.close).close();
 for (const control of document.querySelectorAll('[data-lang]')) control.onclick = () => setLanguage(control.dataset.lang);
 for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => {
@@ -480,7 +560,7 @@ for (const control of document.querySelectorAll('[data-tab]')) control.onclick =
 };
 for (const control of document.querySelectorAll('[data-sort]')) control.onclick = () => {
   const key = control.dataset.sort;
-  descending = key === sort ? !descending : ['favorite', 'players', 'played', 'modded'].includes(key);
+  descending = key === sort ? !descending : ['favorite', 'players', 'played', 'modCount'].includes(key);
   sort = key;
   for (const column of document.querySelectorAll('th[aria-sort]')) column.removeAttribute('aria-sort');
   control.parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');

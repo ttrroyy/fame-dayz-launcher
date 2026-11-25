@@ -4,7 +4,7 @@ const { mkdir, readFile, writeFile, stat } = require('node:fs/promises');
 const path = require('node:path');
 const Steam = require('./steam');
 const { findDayz, validInstall } = require('./install');
-const { filterCatalog, launchArguments, titleKey } = require('./domain');
+const { catalogWithReference, filterCatalog, launchArguments, titleKey } = require('./domain');
 const { readReference } = require('./reference');
 
 let window;
@@ -15,6 +15,8 @@ let launched;
 let catalog = new Map();
 let launchOptions = {};
 const modRequests = new Map();
+const verification = new Map();
+const verified = new Map();
 
 function getSteam() {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('FDZL требует Windows x64.');
@@ -27,6 +29,32 @@ function getServer(id) {
   const server = catalog.get(id);
   if (!server) throw new Error('Выберите сервер из каталога Steam.');
   return server;
+}
+
+function verifyServer(server) {
+  if (!verification.has(server.id)) {
+    const task = getSteam().ping(server).then(latest => {
+      if (!latest || !catalog.has(server.id)) throw new Error('Сервер не ответил на запрос.');
+      if (titleKey(server) !== titleKey(latest) || !filterCatalog([latest]).length) {
+        throw new Error('Сервер прислал недействительные данные.');
+      }
+      const merged = {
+        ...latest,
+        modCount: latest.modded ? server.modCount : 0,
+        modNames: latest.modded ? server.modNames : [],
+      };
+      verified.set(merged.id, merged);
+      catalog.set(merged.id, merged);
+      return merged;
+    }).finally(() => { verification.delete(server.id); });
+    verification.set(server.id, task);
+  }
+  return verification.get(server.id);
+}
+
+async function getLiveServer(id) {
+  const server = getServer(id);
+  return server.provisional ? verifyServer(server) : server;
 }
 
 function getMods(server) {
@@ -74,6 +102,11 @@ app.whenReady().then(async () => {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
+  const reportWindowState = () => {
+    if (!window.isDestroyed()) window.webContents.send('window-maximized', window.isMaximized());
+  };
+  window.on('maximize', reportWindowState);
+  window.on('unmaximize', reportWindowState);
 
   handle('window', action => {
     if (action === 'minimize') window.minimize();
@@ -101,24 +134,29 @@ app.whenReady().then(async () => {
     if (!refresh) {
       const client = getSteam();
       modRequests.clear();
+      verified.clear();
       let latest = [];
       let reference = [];
       const display = () => {
-        const rows = filterCatalog(latest, reference, true);
+        const rows = catalogWithReference(latest, reference, verified, true);
         catalog = new Map(rows.map(row => [row.id, row]));
         if (!window.isDestroyed()) window.webContents.send('catalog-progress', rows);
       };
       const referenceRequest = readReference().then(rows => {
         reference = rows;
-        if (latest.length) display();
+        if (rows.length || latest.length) display();
         return rows;
       });
       refresh = client.catalog(rows => {
         latest = rows;
         display();
-      }, referenceRequest).then(async result => {
+      }, referenceRequest).catch(async error => {
         await referenceRequest;
-        const rows = filterCatalog(result.rows, reference);
+        if (!reference.some(row => row.provisional)) throw error;
+        return { rows: latest, partial: true };
+      }).then(async result => {
+        await referenceRequest;
+        const rows = catalogWithReference(result.rows, reference, verified, false);
         catalog = new Map(rows.map(row => [row.id, row]));
         return { rows, partial: result.partial };
       }).finally(() => { refresh = null; });
@@ -127,23 +165,23 @@ app.whenReady().then(async () => {
   });
 
   handle('mods', async id => {
-    const mods = await getMods(getServer(id));
+    const mods = await getMods(await getLiveServer(id));
     return mods.map(mod => {
       const { directory, ...state } = getSteam().modState(mod);
       return { ...state, installed: Boolean(directory) };
     });
   });
-
-  handle('refresh-server', async id => {
-    const server = getServer(id);
-    const latest = await getSteam().ping(server);
-    if (!latest || !catalog.has(id)) throw new Error('Сервер не ответил на запрос.');
-    if (titleKey(server) !== titleKey(latest) || !filterCatalog([latest]).length) {
-      throw new Error('Сервер прислал недействительные данные.');
-    }
-    catalog.set(id, latest);
-    return latest;
+  handle('mod-summary', async ids => {
+    if (!Array.isArray(ids) || ids.length > 4) throw new Error('Недопустимый запрос.');
+    const results = await Promise.allSettled(ids.map(async id => {
+      const server = await getLiveServer(id);
+      const mods = await getMods(server);
+      return { id, count: mods.length, names: mods.slice(0, 6).map(mod => mod.name) };
+    }));
+    return results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
   });
+
+  handle('refresh-server', id => verifyServer(getServer(id)));
 
   async function subscribedMod(id) {
     const steam = getSteam();
@@ -187,19 +225,19 @@ app.whenReady().then(async () => {
   });
 
   handle('download', async id => {
-    const mods = await getMods(getServer(id));
+    const mods = await getMods(await getLiveServer(id));
     for (const mod of mods) getSteam().queue(mod);
   });
 
   handle('workshop', async (serverId, modId) => {
-    const mods = await getMods(getServer(serverId));
+    const mods = await getMods(await getLiveServer(serverId));
     if (!mods.some(mod => mod.id === modId)) throw new Error('Неизвестный мод Workshop.');
     await shell.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=' + modId);
   });
 
   handle('join', async (id, password) => {
     const activeSteam = getSteam();
-    const server = getServer(id);
+    const server = await getLiveServer(id);
     if (typeof password !== 'string' || password.length > 128 || server.password && !password) {
       throw new Error('Введите пароль сервера.');
     }

@@ -65,6 +65,24 @@ function filterCatalog(servers, reference = [], collecting = false) {
   }).map(({ row }) => row);
 }
 
+function catalogWithReference(live, reference, verified, collecting) {
+  const evidence = new Map(live.map(row => [row.id, row]));
+  for (const [id, row] of verified) evidence.set(id, row);
+  const seen = new Map(reference.map(row => [row.id, row]));
+  const cleaned = filterCatalog([...evidence.values()], reference, collecting).map(row => {
+    if (!row.modded) return { ...row, modCount: 0 };
+    const match = seen.get(row.id);
+    return match?.mods && titleKey(match) === titleKey(row) ?
+      { ...row, modCount: match.mods.count, modNames: match.mods.names } : row;
+  });
+
+  // The broad Steam list can be saturated by bot listings. These addresses
+  // fill its coverage gaps while their live ping is still unknown.
+  const indexed = filterCatalog([...seen.values()].filter(row => row.provisional && !evidence.has(row.id)), [], collecting);
+  for (const row of indexed) cleaned.push(row);
+  return cleaned;
+}
+
 function decodeMods(chunks) {
   const encoded = Buffer.concat([...chunks].sort(([a], [b]) => a - b).map(([, bytes]) => bytes));
   const data = [];
@@ -129,4 +147,6 @@ function launchArguments(server, modPaths, password, options = { splash: true })
   return args;
 }
 
-module.exports = { endpoint, classify, mergeServer, titleKey, referenceTargets, filterCatalog, decodeMods, launchArguments };
+module.exports = {
+  endpoint, classify, mergeServer, titleKey, referenceTargets, filterCatalog, catalogWithReference, decodeMods, launchArguments,
+};

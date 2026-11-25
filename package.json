@@ -1,6 +1,6 @@
 {
   "name": "fame-dayz-launcher",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "FDZL - DayZ launcher for Windows",
   "main": "src/main.js",
   "scripts": {

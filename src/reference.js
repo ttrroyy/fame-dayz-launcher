@@ -26,7 +26,20 @@ async function readReference() {
       const queryPort = row?.endpoint?.port;
       if (!publicIPv4(ip) || !Number.isInteger(port) || port < 1 || port > 65535 ||
           typeof row.name !== 'string' || typeof row.map !== 'string') return [];
-      return [{ id: ip + ':' + port, ip, queryPort, name: row.name, map: row.map }];
+      const mods = Array.isArray(row.mods) ? {
+        count: row.mods.length,
+        names: row.mods.slice(0, 6).flatMap(mod => typeof mod?.name === 'string' ? [mod.name.slice(0, 100)] : []),
+      } : null;
+      const provisional = row.shard === 'private' && Number.isInteger(queryPort) && queryPort >= 1 && queryPort <= 65535 &&
+        Number.isInteger(row.players) && Number.isInteger(row.maxPlayers);
+      return [{
+        id: ip + ':' + port, ip, port, queryPort, name: row.name, map: row.map, mods,
+        provisional, official: row.shard === 'public', ping: null, players: row.players, slots: row.maxPlayers,
+        password: row.password === true, firstPerson: row.firstPersonOnly === true, modded: Boolean(mods?.count),
+        modNames: mods?.names, modCount: mods?.count,
+        time: typeof row.time === 'string' ? row.time : '',
+        version: typeof row.version === 'string' ? row.version.replace(/\D/gu, '') : '',
+      }];
     });
     validUntil = Date.now() + 60_000;
     return saved;
