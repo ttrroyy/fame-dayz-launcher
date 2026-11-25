@@ -36,6 +36,7 @@ let settingsBaseline;
 let updateResult;
 let checkingUpdates = false;
 let refreshing = false;
+let catalogCycle = 0;
 let catalogError;
 let catalogLoaded = false;
 let libraryBusy = false;
@@ -494,14 +495,15 @@ function paint(view, force) {
 }
 
 function scheduleVisibleDetails() {
-  if (summaryTimer || tab === 'mods' || summaryBusy || scrolling) return;
+  if (summaryTimer || refreshing || tab === 'mods' || summaryBusy || scrolling) return;
   summaryTimer = setTimeout(async () => {
     summaryTimer = null;
-    if (tab === 'mods' || summaryBusy || scrolling) return;
+    if (refreshing || tab === 'mods' || summaryBusy || scrolling) return;
+    const cycle = catalogCycle;
     const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
     const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
     const visible = visibleRows.slice(offset, offset + limit);
-    const capacity = options.threads || 8;
+    const capacity = Math.min(3, options.threads || 8);
     const nextPing = row => !row.offline && row.pingSource !== 'udp' &&
       (checkedPings.get(row.id) || 0) <= Date.now();
     const pingIds = visible.filter(nextPing).slice(0, capacity).map(row => row.id);
@@ -509,8 +511,9 @@ function scheduleVisibleDetails() {
       if (pingIds.length >= capacity || checkedPings.size >= 96) break;
       if (nextPing(row)) pingIds.push(row.id);
     }
-    const modIds = visible.filter(row => !row.offline && !row.provisional && modCount(row) === null && !checkedSummaries.has(row.id))
-      .slice(0, Math.max(0, Math.min(4, capacity - pingIds.length))).map(row => row.id);
+    const modIds = pingIds.length ? [] : visible.filter(row =>
+      !row.offline && !row.provisional && modCount(row) === null && !checkedSummaries.has(row.id))
+      .slice(0, capacity).map(row => row.id);
     if (!pingIds.length && !modIds.length) return;
     for (const id of pingIds) checkedPings.set(id, Date.now() + 18_000);
     for (const id of modIds) checkedSummaries.add(id);
@@ -520,12 +523,16 @@ function scheduleVisibleDetails() {
       modIds.length ? api.modSummary(modIds).catch(() => []) : [],
     ]);
     summaryBusy = false;
+    if (cycle !== catalogCycle) {
+      scheduleVisibleDetails();
+      return;
+    }
     for (const summary of summaries) modSummaries.set(summary.id, summary);
     const refreshed = new Map(pings.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value]] : []));
     if (refreshed.size) setRows(rows.map(row => refreshed.get(row.id) || row), true);
     else if (summaries.length) updateServerList();
     else scheduleVisibleDetails();
-  }, 110);
+  }, 250);
 }
 
 function resetScrollAndFilter() {
@@ -655,6 +662,9 @@ async function loadMods() {
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
+  catalogCycle++;
+  clearTimeout(summaryTimer);
+  summaryTimer = null;
   checkedSummaries.clear();
   checkedPings.clear();
   modSummaries.clear();

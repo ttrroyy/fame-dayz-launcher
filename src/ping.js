@@ -60,11 +60,13 @@ function pingServer(target) {
     let challenge;
     let challenges = 0;
     let sent;
+    let nextSample;
     const samples = [];
     function finish(result) {
       if (completed) return;
       completed = true;
       clearTimeout(timer);
+      clearTimeout(nextSample);
       try { socket.close(); } catch {}
       resolve(result);
     }
@@ -78,9 +80,10 @@ function pingServer(target) {
       const middle = Math.floor(timings.length / 2);
       return { ...samples.at(-1), ping: timings.length === 2 ? Math.round((timings[0] + timings[1]) / 2) : timings[middle], pingSource: 'udp' };
     };
-    const timer = setTimeout(() => finish(result()), 1600);
+    const timer = setTimeout(() => finish(result()), 2000);
     socket.on('error', () => finish(null));
     socket.on('message', packet => {
+      if (sent === undefined) return;
       try {
         if (packet.length === 9 && packet.readInt32LE() === -1 && packet[4] === 0x41) {
           const token = packet.subarray(5);
@@ -92,9 +95,10 @@ function pingServer(target) {
         const timing = Math.max(1, Math.round(performance.now() - sent));
         const row = decodeInfo(packet, target, timing);
         if (!row) return;
+        sent = undefined;
         samples.push(row);
         if (samples.length === 3) finish(result());
-        else send(challenge ? Buffer.concat([request, challenge]) : request);
+        else nextSample = setTimeout(() => send(challenge ? Buffer.concat([request, challenge]) : request), 80);
       } catch { finish(result()); }
     });
     socket.connect(target.queryPort, target.ip, () => { if (!completed) send(request); });

@@ -14,6 +14,9 @@ const changelog = [
       ['В таблице видна очередь сервера. Моды открываются в Workshop, показывают ход загрузки и поддерживают массовую отписку.',
         'The server table shows queue size. Mods open in Workshop, show download progress, and support bulk unsubscribe.',
         'У таблиці видно чергу сервера. Моди відкриваються у Workshop, показують перебіг завантаження й підтримують масову відписку.'],
+      ['Автоматический замер пинга начинается после загрузки каталога и проверяет до трёх серверов одновременно.',
+        'Automatic ping checks start after the catalog loads and check up to three servers at a time.',
+        'Автоматичне вимірювання пінгу починається після завантаження каталогу й перевіряє до трьох серверів одночасно.'],
     ],
   },
   {
