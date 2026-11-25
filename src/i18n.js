@@ -19,7 +19,7 @@ const strings = {
   officialServers: ['Официалки', 'Official', 'Офіційні'],
   mods: ['Моды', 'Mods', 'Моди'],
   filters: ['Фильтры', 'Filters', 'Фільтри'],
-  serverSearch: ['Название, карта или IP', 'Name, map or IP', 'Назва, карта або IP'],
+  serverSearch: ['Название, карта, IP', 'Name, map, IP', 'Назва, карта, IP'],
   modSearch: ['Название или ID мода', 'Mod name or ID', 'Назва або ID мода'],
   type: ['Тип', 'Type', 'Тип'],
   country: ['Страна', 'Country', 'Країна'],

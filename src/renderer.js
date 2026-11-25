@@ -71,12 +71,14 @@ function saveFilters() {
 
 function restoreFilters() {
   const values = serverFilters[tab] ||= {};
-  countryFilter = values.country ?? (tab === 'official' ? '' : 'RU');
+  countryFilter = values.country || '';
   for (const id of filterIds) if (!dynamicFilters.has(id)) $(id).value = values[id] || '';
   for (const id of checkIds) $(id).checked = values[id] === true;
   $('search').value = values.search || '';
-  sort = document.querySelector('[data-sort="' + CSS.escape(values.sort || '') + '"]') ? values.sort : 'players';
-  descending = values.descending ?? true;
+  const filtered = Boolean(values.search?.trim()) || [...filterIds, ...checkIds].some(id => values[id]);
+  const savedSort = filtered && document.querySelector('[data-sort="' + CSS.escape(values.sort || '') + '"]');
+  sort = savedSort ? values.sort : 'players';
+  descending = savedSort ? values.descending ?? true : true;
   for (const column of document.querySelectorAll('th[aria-sort]')) column.removeAttribute('aria-sort');
   document.querySelector('[data-sort="' + sort + '"]').parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
   if (collator) updateOptions();
@@ -150,7 +152,7 @@ function updateOptions() {
     const control = $(id);
     const selectedValue = id === 'country' ? countryFilter : serverFilters[tab]?.[id] || '';
     const values = [...new Set(rows.map(row => row[id]).filter(Boolean))];
-    if (id === 'country' && !values.includes('RU')) values.push('RU');
+    if (id === 'country' && selectedValue && !values.includes(selectedValue)) values.push(selectedValue);
     const display = value => id === 'country' ? regionNames.of(value) : id === 'map' ? mapName(value) : value;
     values.sort((a, b) => id === 'version' ? collator.compare(b, a) : collator.compare(display(a), display(b)));
     if (control.options.length !== values.length + 1 ||
