@@ -1,6 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { classify, mergeServer, filterCatalog, catalogWithReference, referenceTargets, decodeMods, launchArguments } = require('../src/domain');
+const { classify, mergeServer, filterCatalog, catalogWithReference, referenceTargets, decodeMods, launchArguments, launchParameters, formatVersion } = require('../src/domain');
+const { newerThan } = require('../src/updates');
+const { decodeInfo } = require('../src/ping');
+const country = require('../src/country');
 
 test('catalog deduplicates by game port and preserves the better ping', () => {
   const catalog = new Map();
@@ -70,4 +73,43 @@ test('BattlEye arguments use the game port and preserve Workshop order', () => {
   ]);
   assert.throws(() => launchArguments({ ...server, port: 0 }, [], ''), /IPv4/u);
   assert.throws(() => launchArguments(server, ['D:\\invalid;name'], ''), /недопустимый/u);
+});
+
+test('standalone launch can use picked mods and safely tokenized parameters', () => {
+  assert.deepEqual(launchArguments(null, ['D:\\Steam Library\\1'], '', {
+    profile: '⚔️ Player', parameters: '-world=empty -profiles="D:\\My Profile"',
+  }), ['0', '1', '0', '-exe', 'DayZ_x64.exe', '-name=⚔️ Player',
+    '-world=empty', '-profiles=D:\\My Profile', '-mod=D:\\Steam Library\\1']);
+  assert.throws(() => launchParameters('-world="empty'), /кавычки/u);
+  assert.throws(() => launchParameters('-exe=Other.exe'), /задаёт FDZL/u);
+});
+
+test('versions and IP country lookups use stable display values', () => {
+  assert.equal(formatVersion(130164289), '1.30.164289');
+  assert.equal(formatVersion('1.18.155458'), '1.18.155458');
+  assert.equal(country('195.18.27.183'), 'RU');
+  assert.equal(country('8.8.8.8'), 'US');
+  assert.equal(newerThan('v0.10.0', '0.9.9'), true);
+  assert.equal(newerThan('v0.3.0', '0.3.0'), false);
+});
+
+test('direct ping decodes a DayZ reply separately from its query port', () => {
+  const port = Buffer.alloc(2);
+  port.writeUInt16LE(2302);
+  const payload = Buffer.concat([
+    Buffer.from([255, 255, 255, 255, 0x49, 17]),
+    Buffer.from('DayZ server\0chernarusplus\0dayz\0DayZ\0'),
+    Buffer.from([0, 0, 21, 60, 0, 100, 119, 1, 1]),
+    Buffer.from('1.30.164289\0'),
+    Buffer.from([0xa0]), port,
+    Buffer.from('battleye,external,mod,13:15\0'),
+  ]);
+  const server = { id: '192.0.2.1:2302', ip: '192.0.2.1', port: 2302, queryPort: 2305 };
+  const outcome = decodeInfo(payload, server, 27);
+  assert.equal(outcome.queryPort, 2305);
+  assert.equal(outcome.ping, 27);
+  assert.equal(outcome.players, 21);
+  assert.equal(outcome.password, true);
+  assert.equal(outcome.modded, true);
+  assert.equal(decodeInfo(payload, { ...server, port: 2303 }, 27), null);
 });

@@ -1,12 +1,13 @@
 {
   "name": "fame-dayz-launcher",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "FDZL - DayZ launcher for Windows",
   "main": "src/main.js",
   "scripts": {
     "test": "node --test",
     "start": "electron .",
-    "package": "electron-packager . FDZL --platform=win32 --arch=x64 --out=dist --overwrite --icon=src/fdzl.ico --ignore=^/test --ignore=^/dist"
+    "package": "electron-packager . FDZL --platform=win32 --arch=x64 --out=dist --overwrite --icon=src/fdzl.ico --ignore=^/test --ignore=^/dist",
+    "installer": "electron-builder --win nsis --x64 --prepackaged dist/FDZL-win32-x64 --publish never"
   },
   "repository": {
     "type": "git",
@@ -19,11 +20,35 @@
   "homepage": "https://github.com/ttrroyy/fame-dayz-launcher#readme",
   "devDependencies": {
     "@electron/packager": "20.3.0",
-    "electron": "45.4.1"
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0",
+    "gemoji": "8.1.0"
   },
   "dependencies": {
-    "koffi": "3.3.8"
+    "@twemoji/svg": "15.0.0",
+    "flag-icons": "7.6.0",
+    "koffi": "3.3.8",
+    "mmdb-lib": "3.0.3"
   },
   "private": true,
-  "productName": "FDZL"
+  "productName": "FDZL",
+  "build": {
+    "appId": "io.github.ttrroyy.fdzl",
+    "directories": {
+      "output": "dist/installer"
+    },
+    "win": {
+      "icon": "src/fdzl.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": false,
+      "installerIcon": "src/fdzl.ico",
+      "uninstallerIcon": "src/fdzl.ico",
+      "artifactName": "FDZL-${version}-setup-x64.${ext}"
+    }
+  }
 }

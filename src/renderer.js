@@ -7,7 +7,7 @@ const rowHeight = parseFloat(getComputedStyle(document.documentElement).getPrope
 const mapNames = { chernarusplus: 'Chernarus', enoch: 'Livonia', sakhal: 'Sakhal', nasdara: 'Nasdara' };
 const modSummaries = new Map();
 const checkedSummaries = new Set();
-const checkedPings = new Set();
+const checkedPings = new Map();
 let summaryTimer;
 let summaryBusy = false;
 let language = localStorage.getItem('fdzl-language') || 'ru';
@@ -15,6 +15,8 @@ if (!langs.includes(language)) language = 'ru';
 let numberFormat;
 let dateFormat;
 let collator;
+let regionNames;
+let countryFilter = 'RU';
 let rows = [];
 let visibleRows = [];
 let library = [];
@@ -29,6 +31,9 @@ let joinState;
 let revision = 0;
 let directory;
 let options = {};
+let settingsBaseline;
+let updateResult;
+let checkingUpdates = false;
 let refreshing = false;
 let catalogError;
 let partial = false;
@@ -38,9 +43,17 @@ let libraryError;
 let pendingMods = false;
 let checkingMods = false;
 let joining = false;
+let autoJoin = false;
+let requestingMods = false;
+let serverPicked = new Set();
+let skippedServerMods = new Set();
+let scrolling = false;
+let scrollIdle;
+let queuedRows;
+const pickedMods = new Set(storage('fdzl-launch-mods', []));
 const favorites = new Set(storage('fdzl-favorites', []));
 const played = storage('fdzl-played', {});
-const filterIds = ['scope', 'map', 'version', 'ping', 'camera', 'mod-filter'];
+const filterIds = ['scope', 'country', 'map', 'version', 'ping', 'camera', 'mod-filter'];
 const checkIds = ['favorites', 'played', 'live', 'unlocked', 'not-full'];
 
 function storage(key, fallback) {
@@ -78,6 +91,7 @@ function setLanguage(next) {
   numberFormat = new Intl.NumberFormat(locale[next]);
   dateFormat = new Intl.DateTimeFormat(locale[next], { month: 'short', day: 'numeric' });
   collator = new Intl.Collator(locale[next], { numeric: true, sensitivity: 'base' });
+  regionNames = new Intl.DisplayNames([locale[next]], { type: 'region' });
   for (const element of document.querySelectorAll('[data-text]')) element.textContent = tr(element.dataset.text);
   for (const element of document.querySelectorAll('[data-title]')) {
     element.title = tr(element.dataset.title);
@@ -95,40 +109,53 @@ function setLanguage(next) {
     updateOptions();
     updateServerList();
     updateLibrary();
+    showPickedCount();
+    renderUpdates();
     if (selected) renderDetails();
   }
 }
 
 function updateOptions() {
-  for (const [id, key] of [['map', 'map'], ['version', 'version']]) {
+  for (const id of ['country', 'map', 'version']) {
     const control = $(id);
-    const selectedValue = control.value;
-    const values = [...new Set(rows.map(row => row[key]).filter(Boolean))].sort(collator.compare);
+    const selectedValue = id === 'country' ? countryFilter : control.value;
+    const values = [...new Set(rows.map(row => row[id]).filter(Boolean))];
+    if (id === 'country' && !values.includes('RU')) values.push('RU');
+    const display = value => id === 'country' ? regionNames.of(value) : id === 'map' ? mapName(value) : value;
+    values.sort((a, b) => id === 'version' ? collator.compare(b, a) : collator.compare(display(a), display(b)));
     if (control.options.length !== values.length + 1 ||
-        values.some((value, index) => control.options[index + 1].value !== value)) {
-      control.replaceChildren(new Option(tr('any'), ''), ...values.map(value => new Option(id === 'map' ? mapName(value) : value, value)));
+        values.some((value, index) => control.options[index + 1].value !== value ||
+          control.options[index + 1].label !== display(value))) {
+      control.replaceChildren(new Option(tr(id === 'country' ? 'allCountries' : 'any'), ''),
+        ...values.map(value => new Option(display(value), value)));
       control.value = values.includes(selectedValue) ? selectedValue : '';
     } else {
-      control.options[0].textContent = tr('any');
+      control.options[0].textContent = tr(id === 'country' ? 'allCountries' : 'any');
     }
   }
 }
 
-function setRows(next) {
+function setRows(next, defer = false) {
+  if (defer && scrolling) {
+    queuedRows = next;
+    return;
+  }
+  const scroller = $('server-scroll');
+  const offset = scroller.scrollTop;
+  const anchor = offset > rowHeight * 2 ? visibleRows[Math.floor(offset / rowHeight)]?.id : null;
   rows = next;
   updateOptions();
-  updateServerList();
+  updateServerList(anchor, offset % rowHeight);
   if (selected) {
     const fresh = next.find(row => row.id === selected.id);
-    if (!fresh && $('server-dialog').open) $('server-dialog').close();
-    else if (fresh) {
+    if (fresh) {
       selected = fresh;
       updateDetailsHeader();
     }
   }
 }
 
-function updateServerList() {
+function updateServerList(anchor, remainder = 0) {
   const query = $('search').value.toLowerCase().trim();
   const scope = $('scope').value;
   const map = $('map').value;
@@ -139,6 +166,7 @@ function updateServerList() {
   const [saved, recent, populated, unlocked, notFull] = checkIds.map(id => $(id).checked);
   visibleRows = rows.filter(row => {
     if (scope === 'official' && !row.official || scope === 'community' && row.official) return false;
+    if (countryFilter && row.country !== countryFilter && !(row.offline && (saved || recent || query))) return false;
     if (saved && !favorites.has(row.id) || recent && !played[row.id]) return false;
     if (map && row.map !== map || version && row.version !== version ||
         maxPing && (!Number.isFinite(row.ping) || row.ping > maxPing)) return false;
@@ -168,16 +196,23 @@ function updateServerList() {
   });
   const official = rows.reduce((count, row) => count + Number(row.official), 0);
   const players = rows.reduce((count, row) => count + row.players, 0);
-  label('status', refreshing ? rows.length ? tr('updatingCount', fmt(rows.length)) : tr('updating') :
-    catalogError ? tr('offlineCatalog') : catalogLoaded ? tr('onlineCount', fmt(players)) : tr('checking'));
+  label('status', tr('playerCountTitle', fmt(players)));
   label('range', tr('serverCount', fmt(visibleRows.length)));
-  label('server-counts', tr('counts', fmt(official), fmt(rows.length - official)) + (partial ? ' · ' + tr('partial') : ''));
+  label('server-counts', [
+    refreshing ? tr('updating') : catalogError ? tr('offlineCatalog') : '',
+    tr('counts', fmt(official), fmt(rows.length - official)),
+    partial ? tr('partial') : '',
+  ].filter(Boolean).join(' · '));
   show('empty', !visibleRows.length);
   const emptyTitle = refreshing ? 'updating' : catalogError ? 'offlineCatalog' : rows.length ? 'noMatches' : 'servers';
   label('empty-title', tr(emptyTitle));
   label('empty-copy', catalogError ? readable(catalogError) :
     refreshing ? tr('waitSteam') : rows.length ? tr('adjustFilters') : catalogLoaded ? tr('noRows') : tr('checking'));
   show('empty-settings', Boolean(catalogError && !directory));
+  if (anchor) {
+    const index = visibleRows.findIndex(row => row.id === anchor);
+    if (index >= 0) $('server-scroll').scrollTop = index * rowHeight + remainder;
+  }
   paint('servers', true);
 }
 
@@ -202,6 +237,22 @@ function iconButton(icon, description, action, className) {
   return control;
 }
 
+function serverFlag(code) {
+  if (!/^[A-Z]{2}$/u.test(code || '')) return null;
+  const image = document.createElement('img');
+  image.className = 'server-flag';
+  image.src = '../node_modules/flag-icons/flags/4x3/' + code.toLowerCase() + '.svg';
+  image.alt = regionNames.of(code);
+  image.title = image.alt;
+  image.addEventListener('error', () => image.remove(), { once: true });
+  return image;
+}
+
+function addFlagAndText(element, code, text) {
+  const flag = serverFlag(code);
+  element.replaceChildren(...(flag ? [flag, document.createTextNode(' ' + text)] : [text]));
+}
+
 function cell(row, text, className) {
   const target = row.insertCell();
   target.textContent = text;
@@ -212,6 +263,8 @@ function cell(row, text, className) {
 function serverRow(server) {
   const row = document.createElement('tr');
   row.dataset.id = server.id;
+  row.classList.add('click-row');
+  row.onclick = event => { if (!event.target.closest('button, input, a')) openServer(server); };
   const saved = favorites.has(server.id);
   const star = iconButton(saved ? 'favorited' : 'favorite', tr(saved ? 'favorited' : 'favorite'), () => toggleFavorite(server.id));
   star.dataset.key = 'favorite';
@@ -220,10 +273,18 @@ function serverRow(server) {
   const name = button('', server.name + ' · ' + server.id, () => openServer(server), 'row-name');
   name.dataset.key = 'name';
   const title = document.createElement('strong');
-  title.textContent = server.name;
+  if (server.password) {
+    const lock = document.createElement('span');
+    lock.className = 'icon lock';
+    lock.dataset.icon = 'lock';
+    lock.title = tr('serverPassword');
+    title.append(lock);
+  }
+  title.append(server.name);
   const sub = document.createElement('small');
   const names = (modSummaries.get(server.id)?.names || server.modNames || []).filter(Boolean);
-  sub.textContent = [server.id, server.password ? tr('serverPassword') : '', names.join(', ')].filter(Boolean).join(' · ');
+  addFlagAndText(sub, server.country,
+    [server.id, server.offline ? tr('cachedServer') : '', names.join(', ')].filter(Boolean).join(' · '));
   name.title = server.name + ' · ' + sub.textContent;
   name.append(title, sub);
   row.insertCell().append(name);
@@ -245,12 +306,15 @@ function serverRow(server) {
   reload.dataset.key = 'refresh';
   const join = iconButton('play', tr('join'), () => openServer(server), 'symbol play');
   join.dataset.key = 'join';
-  actions.append(reload, join);
+  const copy = iconButton('copy', tr('copyAddress'), () => copyAddress(server.id, 'server-counts'));
+  copy.dataset.key = 'copy';
+  actions.append(copy, reload, join);
   return row;
 }
 
 function modState(mod) {
-  return tr(mod.installed ? 'installed' : mod.updating ? 'loading' : mod.subscribed ? 'subscribed' : 'missing');
+  return tr(libraryState.get(mod.id) === 'download' || mod.updating ? 'loading' :
+    mod.installed ? 'installed' : mod.subscribed ? 'subscribed' : 'missing');
 }
 
 function fileSize(bytes) {
@@ -261,11 +325,36 @@ function fileSize(bytes) {
     .format(bytes / unit[0]);
 }
 
-const libraryState = new Set();
+const libraryState = new Map();
+function showPickedCount() {
+  label('picked-mod-count', tr('pickedCount', fmt(pickedMods.size)));
+  $('launch-picked').disabled = !pickedMods.size;
+}
+
+function checkbox(checked, disabled, description, change) {
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = checked;
+  input.disabled = disabled;
+  input.dataset.key = 'mod-check';
+  input.setAttribute('aria-label', description);
+  input.onchange = () => change(input.checked);
+  return input;
+}
+
 function libraryRow(mod) {
   const row = document.createElement('tr');
   row.dataset.id = mod.id;
-  const name = button(mod.name, tr('openWorkshop'), () => libraryAction('workshop', mod), 'row-name cell-ellipsis');
+  row.classList.add('click-row');
+  row.onclick = event => { if (!event.target.closest('button, input, a')) openMod(mod); };
+  const pick = checkbox(pickedMods.has(mod.id), !mod.installed, tr('chooseMod') + ' · ' + mod.name, checked => {
+    if (checked) pickedMods.add(mod.id);
+    else pickedMods.delete(mod.id);
+    localStorage.setItem('fdzl-launch-mods', JSON.stringify([...pickedMods]));
+    showPickedCount();
+  });
+  cell(row, '', 'checkbox-cell').append(pick);
+  const name = button(mod.name, mod.name, () => openMod(mod), 'row-name cell-ellipsis');
   name.dataset.key = 'name';
   row.insertCell().append(name);
   cell(row, modState(mod));
@@ -282,6 +371,15 @@ function libraryRow(mod) {
   return row;
 }
 
+function openMod(mod) {
+  label('mod-title', mod.name);
+  label('mod-detail-state', modState(mod));
+  label('mod-detail-size', fileSize(mod.bytes));
+  label('mod-detail-date', mod.updated ? dateFormat.format(mod.updated) : '—');
+  $('mod-open-workshop').onclick = () => libraryAction('workshop', mod);
+  $('mod-dialog').showModal();
+}
+
 const ranges = new Map();
 function paint(view, force) {
   if (view !== tab) return;
@@ -289,8 +387,9 @@ function paint(view, force) {
   const data = isServers ? visibleRows : visibleMods;
   const scroll = $(isServers ? 'server-scroll' : 'library-scroll');
   const body = $(isServers ? 'servers' : 'library');
-  const start = Math.max(0, Math.min(data.length, Math.floor(scroll.scrollTop / rowHeight) - 5));
-  const end = Math.min(data.length, start + Math.ceil(scroll.clientHeight / rowHeight) + 12);
+  const first = Math.floor(scroll.scrollTop / rowHeight);
+  const start = Math.max(0, Math.min(data.length, (Math.floor(first / 4) - 2) * 4));
+  const end = Math.min(data.length, start + Math.ceil(scroll.clientHeight / rowHeight) + 18);
   const range = start + ':' + end;
   if (range === ranges.get(view) && !force) return;
   ranges.set(view, range);
@@ -304,7 +403,7 @@ function paint(view, force) {
     row.className = 'spacer-row';
     row.setAttribute('aria-hidden', 'true');
     const area = row.insertCell();
-    area.colSpan = isServers ? 8 : 5;
+    area.colSpan = isServers ? 8 : 6;
     area.className = 'spacer';
     area.style.height = height + 'px';
     fragment.append(row);
@@ -324,19 +423,20 @@ function paint(view, force) {
 }
 
 function scheduleVisibleDetails() {
-  clearTimeout(summaryTimer);
-  if (tab !== 'servers' || summaryBusy) return;
+  if (summaryTimer || tab !== 'servers' || summaryBusy || scrolling) return;
   summaryTimer = setTimeout(async () => {
-    if (tab !== 'servers' || summaryBusy) return;
+    summaryTimer = null;
+    if (tab !== 'servers' || summaryBusy || scrolling) return;
     const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
     const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
     const visible = visibleRows.slice(offset, offset + limit);
-    const pingIds = visible.filter(row => row.provisional && !checkedPings.has(row.id))
-      .slice(0, Math.max(0, Math.min(4, 96 - checkedPings.size))).map(row => row.id);
-    const modIds = visible.filter(row => !row.provisional && modCount(row) === null && !checkedSummaries.has(row.id))
-      .slice(0, Math.max(0, Math.min(4 - pingIds.length, 96 - checkedSummaries.size))).map(row => row.id);
+    const capacity = options.threads || 8;
+    const pingIds = visible.filter(row => !row.offline && !Number.isFinite(row.ping) &&
+        (checkedPings.get(row.id) || 0) <= Date.now()).slice(0, capacity).map(row => row.id);
+    const modIds = visible.filter(row => !row.offline && !row.provisional && modCount(row) === null && !checkedSummaries.has(row.id))
+      .slice(0, Math.max(0, Math.min(4, capacity - pingIds.length))).map(row => row.id);
     if (!pingIds.length && !modIds.length) return;
-    for (const id of pingIds) checkedPings.add(id);
+    for (const id of pingIds) checkedPings.set(id, Date.now() + 18_000);
     for (const id of modIds) checkedSummaries.add(id);
     summaryBusy = true;
     const [pings, summaries] = await Promise.all([
@@ -346,10 +446,10 @@ function scheduleVisibleDetails() {
     summaryBusy = false;
     for (const summary of summaries) modSummaries.set(summary.id, summary);
     const refreshed = new Map(pings.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value]] : []));
-    if (refreshed.size) setRows(rows.map(row => refreshed.get(row.id) || row));
+    if (refreshed.size) setRows(rows.map(row => refreshed.get(row.id) || row), true);
     else if (summaries.length) updateServerList();
     else scheduleVisibleDetails();
-  }, 550);
+  }, 110);
 }
 
 function resetScrollAndFilter() {
@@ -377,12 +477,21 @@ async function refreshOne(server, control) {
   }
 }
 
+async function copyAddress(id, status) {
+  try {
+    await api.copyAddress(id);
+    label(status, tr('copied') + ' · ' + id);
+  } catch (error) {
+    label(status, readable(error));
+  }
+}
+
 function updateDetailsHeader() {
   label('kind', tr(selected.official ? 'official' : 'community'));
   label('favorite', tr(favorites.has(selected.id) ? 'favorited' : 'favorite'));
   $('favorite').setAttribute('aria-pressed', String(favorites.has(selected.id)));
   label('server-name', selected.name);
-  label('server-address', selected.id);
+  addFlagAndText($('server-address'), selected.country, selected.id);
   label('server-players', population(selected));
   label('server-ping', ping(selected));
   label('server-map', mapName(selected.map) || '—');
@@ -393,8 +502,8 @@ function renderDetails() {
   updateDetailsHeader();
   label('join-status', joinState?.key ? tr(joinState.key) : joinState?.error ? readable(joinState.error) : '');
   label('mod-status', modError ? readable(modError) : !selectedMods ? tr('checkingMods') :
-    selectedMods.some(mod => mod.updating) ? tr('downloading') : pendingMods ? tr('needsMods') :
-      tr(selectedMods.length ? 'modsReady' : 'noMods'));
+    selectedMods.some(mod => mod.updating) ? tr('downloading') : '');
+  label('detail-mod-count', selectedMods ? fmt(selectedMods.length) : '');
   const current = [...$('mods').children];
   const id = selected.id;
   if (current.length !== (selectedMods?.length || 0) || selectedMods?.some((mod, index) =>
@@ -406,14 +515,25 @@ function renderDetails() {
         .catch(error => label('mod-status', readable(error))), 'mod-link');
       const state = document.createElement('span');
       state.textContent = modState(mod);
-      row.append(name, state);
+      const choice = checkbox(serverPicked.has(mod.id), !mod.installed, tr('chooseMod') + ' · ' + mod.name, checked => {
+        if (checked) {
+          serverPicked.add(mod.id);
+          skippedServerMods.delete(mod.id);
+        } else {
+          serverPicked.delete(mod.id);
+          skippedServerMods.add(mod.id);
+        }
+      });
+      row.append(choice, name, state);
       return row;
     }));
   }
   show('retry-mods', Boolean(modError));
   show('download', pendingMods);
-  $('download').disabled = Boolean(selectedMods?.some(mod => mod.updating));
-  $('join').disabled = !selectedMods || pendingMods || Boolean(modError) || joining;
+  $('download').disabled = requestingMods || Boolean(selectedMods?.some(mod => mod.updating));
+  $('join-required').textContent = tr(pendingMods ? 'installAndJoin' : 'join');
+  $('join-required').disabled = !selectedMods || joining || autoJoin || requestingMods;
+  $('join').disabled = joining || autoJoin || requestingMods;
 }
 
 function openServer(server) {
@@ -422,10 +542,17 @@ function openServer(server) {
   modError = null;
   joinState = null;
   pendingMods = false;
+  autoJoin = false;
+  requestingMods = false;
+  serverPicked = new Set(pickedMods);
+  skippedServerMods = new Set();
   revision++;
   $('password').value = '';
+  $('server-mod-list').open = false;
+  label('copy-status', '');
   renderDetails();
   $('server-dialog').showModal();
+  if (server.provisional) refreshOne(server, document.createElement('button'));
   loadMods();
 }
 
@@ -434,23 +561,24 @@ async function loadMods() {
   const epoch = revision;
   checkingMods = true;
   try {
-    if (selected.provisional) {
-      const live = await api.refreshServer(selected.id);
-      if (epoch !== revision) return;
-      setRows(rows.map(row => row.id === live.id ? live : row));
-    }
     const result = await api.mods(selected.id);
     if (epoch !== revision) return;
     selectedMods = result;
     modError = null;
     pendingMods = result.some(mod => !mod.installed);
+    for (const mod of result) if (mod.installed && !skippedServerMods.has(mod.id)) serverPicked.add(mod.id);
     modSummaries.set(selected.id, { count: result.length, names: result.slice(0, 6).map(mod => mod.name) });
     updateServerList();
     renderDetails();
+    if (autoJoin && !pendingMods && !joining) {
+      autoJoin = false;
+      startJoin(null);
+    }
   } catch (error) {
     if (epoch !== revision) return;
     modError = error;
     pendingMods = false;
+    autoJoin = false;
     renderDetails();
   } finally {
     checkingMods = false;
@@ -509,29 +637,95 @@ async function loadLibrary() {
 
 async function libraryAction(action, mod) {
   if (mod && libraryState.has(mod.id)) return;
-  if (mod) libraryState.add(mod.id);
+  if (mod) libraryState.set(mod.id, action);
+  if (action === 'download') label('library-status', tr('downloading') + ' · ' + mod.name);
+  updateLibrary();
   try {
     const error = await api.libraryAction(action, mod?.id);
     if (error) throw new Error(error);
-    if (action === 'download' || action === 'unsubscribe') {
-      label('library-status', tr('queued'));
-      setTimeout(loadLibrary, 1600);
+    if (action === 'unsubscribe') {
+      pickedMods.delete(mod.id);
+      localStorage.setItem('fdzl-launch-mods', JSON.stringify([...pickedMods]));
+      showPickedCount();
     }
+    if (action === 'download') label('library-status', tr('updateDone') + ' · ' + mod.name);
+    if (action === 'download' || action === 'unsubscribe') await loadLibrary();
   } catch (error) {
     label('library-status', readable(error));
   } finally {
     if (mod) libraryState.delete(mod.id);
+    updateLibrary();
   }
 }
 
-function confirmUnsubscribe(mod) {
+function confirmAction(title, copy, action) {
   const dialog = $('confirm-dialog');
   dialog.returnValue = 'cancel';
-  label('confirm-copy', tr('unsubscribeConfirm', mod.name));
+  label('confirm-title', title);
+  label('confirm-copy', copy);
+  label('confirm-action', title);
   dialog.addEventListener('close', () => {
-    if (dialog.returnValue === 'yes') libraryAction('unsubscribe', mod);
+    if (dialog.returnValue === 'yes') action();
   }, { once: true });
   dialog.showModal();
+}
+
+function confirmUnsubscribe(mod) {
+  confirmAction(tr('unsubscribe'), tr('unsubscribeConfirm', mod.name), () => libraryAction('unsubscribe', mod));
+}
+
+function settingsValues() {
+  return {
+    directory: $('dayz-directory').value.trim(),
+    profile: $('profile').value.trim(),
+    parameters: $('extra-parameters').value.trim(),
+    additionalMods: $('extra-mods').value.trim(),
+    threads: $('query-threads').valueAsNumber,
+    splash: $('no-splash').checked,
+    pause: $('no-pause').checked,
+    windowed: $('windowed').checked,
+    noBenchmark: $('no-benchmark').checked,
+    scriptDebug: $('script-debug').checked,
+    runAsAdmin: $('run-as-admin').checked,
+  };
+}
+
+function settingsChanged() {
+  $('settings-save').disabled = settingsBaseline === JSON.stringify(settingsValues()) || !$('settings-form').checkValidity();
+}
+
+function profilePreview() {
+  const field = $('profile');
+  const preview = $('profile-preview');
+  const graphemes = [...new Intl.Segmenter().segment(field.value)].map(item => item.segment);
+  let hasEmoji = false;
+  preview.replaceChildren(...graphemes.map(part => {
+    if (!/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(part)) return part;
+    hasEmoji = true;
+    const points = [...part].filter(char => part.includes('\u200d') || char !== '\ufe0f');
+    const code = points.map(char => char.codePointAt(0).toString(16)).join('-');
+    const icon = document.createElement('img');
+    icon.alt = part;
+    icon.src = '../node_modules/@twemoji/svg/' + code + '.svg';
+    icon.addEventListener('error', () => icon.replaceWith(part), { once: true });
+    return icon;
+  }));
+  show('profile-preview', hasEmoji);
+}
+
+function expandEmoji(event) {
+  if (event.isComposing) return;
+  const field = $('profile');
+  const cursor = field.selectionStart;
+  const replace = value => value.replace(/:([+\w-]+):/gu,
+    (original, name) => Object.hasOwn(emojiShortcodes, name) ? emojiShortcodes[name] : original);
+  const updated = replace(field.value);
+  if (updated !== field.value) {
+    const nextCursor = replace(field.value.slice(0, cursor)).length;
+    field.value = updated;
+    field.setSelectionRange(nextCursor, nextCursor);
+  }
+  profilePreview();
 }
 
 function openSettings() {
@@ -540,8 +734,36 @@ function openSettings() {
   $('no-splash').checked = options.splash ?? true;
   $('no-pause').checked = Boolean(options.pause);
   $('windowed').checked = Boolean(options.windowed);
+  $('no-benchmark').checked = Boolean(options.noBenchmark);
+  $('script-debug').checked = Boolean(options.scriptDebug);
+  $('run-as-admin').checked = Boolean(options.runAsAdmin);
+  $('extra-parameters').value = options.parameters || '';
+  $('extra-mods').value = options.additionalMods || '';
+  $('query-threads').value = options.threads || 8;
   label('settings-status', '');
+  profilePreview();
+  settingsBaseline = JSON.stringify(settingsValues());
+  settingsChanged();
   $('settings-dialog').showModal();
+}
+
+function renderUpdates() {
+  const history = $('release-history');
+  history.replaceChildren(...changelog.map(entry => {
+    const article = document.createElement('article');
+    const title = document.createElement('h3');
+    title.textContent = 'FDZL ' + entry.version;
+    const list = document.createElement('ul');
+    for (const change of entry.changes) {
+      const row = document.createElement('li');
+      row.textContent = change[langs.indexOf(language)];
+      list.append(row);
+    }
+    article.append(title, list);
+    return article;
+  }));
+  label('update-status', checkingUpdates ? tr('updatesWorking') : !updateResult ? '' : !updateResult.latest ?
+    tr('updateUnavailable') : tr(updateResult.available ? 'updateAvailable' : 'latestVersion', updateResult.latest));
 }
 
 for (const control of document.querySelectorAll('[data-window]')) control.onclick = () => api.window(control.dataset.window);
@@ -549,6 +771,22 @@ api.onWindowMaximized(maximized => {
   document.querySelector('[data-window="maximize"] .icon').dataset.icon = maximized ? 'restore' : 'maximize';
 });
 for (const control of document.querySelectorAll('[data-close]')) control.onclick = () => $(control.dataset.close).close();
+for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('pointerdown', event => {
+  if (event.target !== dialog) return;
+  const rect = dialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) {
+    dialog.close();
+  }
+});
+document.addEventListener('pointerdown', event => {
+  if (!$('language').contains(event.target)) $('language').open = false;
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('language').open) {
+    $('language').open = false;
+    $('language-current').focus();
+  }
+});
 for (const control of document.querySelectorAll('[data-lang]')) control.onclick = () => setLanguage(control.dataset.lang);
 for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => {
   tab = control.dataset.tab;
@@ -567,9 +805,19 @@ for (const control of document.querySelectorAll('[data-sort]')) control.onclick 
   resetScrollAndFilter();
 };
 for (const id of [...filterIds, ...checkIds]) $(id).onchange = resetScrollAndFilter;
+$('country').onchange = () => {
+  countryFilter = $('country').value;
+  resetScrollAndFilter();
+};
 $('search').oninput = resetScrollAndFilter;
 $('reset').onclick = () => {
   for (const id of filterIds) $(id).selectedIndex = 0;
+  countryFilter = 'RU';
+  $('country').value = countryFilter;
+  sort = 'players';
+  descending = true;
+  for (const column of document.querySelectorAll('th[aria-sort]')) column.removeAttribute('aria-sort');
+  document.querySelector('[data-sort="players"]').parentElement.setAttribute('aria-sort', 'descending');
   for (const id of checkIds) $(id).checked = false;
   $('search').value = '';
   resetScrollAndFilter();
@@ -577,39 +825,117 @@ $('reset').onclick = () => {
 $('mod-search').oninput = () => { $('library-scroll').scrollTop = 0; updateLibrary(); };
 $('mod-reset').onclick = () => { $('mod-search').value = ''; $('mod-search').oninput(); };
 $('settings').onclick = openSettings;
+$('updates').onclick = () => $('updates-dialog').showModal();
+$('open-releases').onclick = () => api.openReleases().catch(error => label('update-status', readable(error)));
+$('check-updates').onclick = async event => {
+  const control = event.currentTarget;
+  control.disabled = true;
+  checkingUpdates = true;
+  renderUpdates();
+  try { updateResult = await api.checkUpdates(); }
+  catch { updateResult = { latest: null }; }
+  finally {
+    checkingUpdates = false;
+    control.disabled = false;
+    renderUpdates();
+  }
+};
+$('settings-form').oninput = settingsChanged;
+$('profile').addEventListener('input', expandEmoji);
+$('profile').addEventListener('compositionend', event => { expandEmoji(event); settingsChanged(); });
+$('browse-installation').onclick = async () => {
+  try {
+    const found = await api.browseInstallation();
+    if (found) {
+      $('dayz-directory').value = found;
+      settingsChanged();
+    }
+  } catch (error) { label('settings-status', readable(error)); }
+};
+for (const control of document.querySelectorAll('[data-open-local]')) control.onclick = async () => {
+  try { await api.openLocal(control.dataset.openLocal); }
+  catch (error) { label('settings-status', readable(error)); }
+};
+async function workshopAll(action, control) {
+  control.disabled = true;
+  try {
+    const count = await api.workshopAll(action);
+    if (action === 'unsubscribe') {
+      pickedMods.clear();
+      localStorage.removeItem('fdzl-launch-mods');
+      showPickedCount();
+    }
+    label('settings-status', tr('queued') + ' · ' + tr('modCount', fmt(count)));
+    if (tab === 'mods') setTimeout(loadLibrary, 1600);
+  } catch (error) {
+    label('settings-status', readable(error));
+  } finally {
+    control.disabled = false;
+  }
+}
+$('update-all-workshop').onclick = event => workshopAll('download', event.currentTarget);
+$('unsubscribe-all-workshop').onclick = event => {
+  const control = event.currentTarget;
+  confirmAction(tr('unsubscribeAll'), tr('unsubscribeAllConfirm'), () => workshopAll('unsubscribe', control));
+};
 $('empty-settings').onclick = openSettings;
 $('refresh').onclick = refresh;
 $('mods-reload').onclick = loadLibrary;
 $('workshop-browse').onclick = () => libraryAction('browse');
 $('favorite').onclick = () => { if (selected) toggleFavorite(selected.id); };
+$('copy-address').onclick = () => { if (selected) copyAddress(selected.id, 'copy-status'); };
 $('retry-mods').onclick = loadMods;
 $('server-dialog').addEventListener('close', () => {
   revision++;
   selected = null;
   pendingMods = false;
+  autoJoin = false;
+  requestingMods = false;
   $('password').value = '';
 });
-$('download').onclick = async () => {
+async function requestInstall(andJoin) {
+  if (!selected || requestingMods) return;
   const epoch = revision;
-  $('download').disabled = true;
+  if (andJoin && selected.password && !$('password').value) {
+    $('password').focus();
+    joinState = { key: 'enterPassword' };
+    renderDetails();
+    return;
+  }
+  requestingMods = true;
+  autoJoin = andJoin;
+  if (andJoin) joinState = { key: 'waitAutoJoin' };
+  renderDetails();
   try {
     await api.download(selected.id);
     if (epoch === revision) label('mod-status', tr('queued'));
   } catch (error) {
     if (epoch === revision) {
-      label('mod-status', readable(error));
-      $('download').disabled = false;
+      autoJoin = false;
+      joinState = { error };
+      renderDetails();
+    }
+  } finally {
+    if (epoch === revision) {
+      requestingMods = false;
+      renderDetails();
+      loadMods();
     }
   }
-};
-$('join').onclick = async () => {
+}
+$('download').onclick = () => requestInstall(false);
+$('join-required').onclick = () => pendingMods ? requestInstall(true) : startJoin(null);
+$('join').onclick = () => startJoin([...serverPicked]);
+
+async function startJoin(picked) {
+  if (!selected || joining) return;
   const { id } = selected;
   const epoch = revision;
   joining = true;
   joinState = { key: 'launching' };
   renderDetails();
   try {
-    await api.join(id, $('password').value);
+    await api.join(id, $('password').value, picked);
     played[id] = Date.now();
     localStorage.setItem('fdzl-played', JSON.stringify(played));
     updateServerList();
@@ -623,35 +949,80 @@ $('join').onclick = async () => {
     joining = false;
     if (selected) renderDetails();
   }
+}
+
+async function launchPicked(address, status, control) {
+  control.disabled = true;
+  label(status, tr('launching'));
+  try {
+    await api.launch(address, [...pickedMods]);
+    if (address && $('direct-dialog').open) $('direct-dialog').close();
+    label('launch-status', tr('launched'));
+  } catch (error) {
+    label(status, readable(error));
+  } finally {
+    control.disabled = false;
+    showPickedCount();
+  }
+}
+$('launch-picked').onclick = () => launchPicked(null, 'launch-status', $('launch-picked'));
+$('direct-open').onclick = () => {
+  label('direct-status', '');
+  $('direct-password').value = '';
+  $('direct-dialog').showModal();
 };
+$('direct-form').onsubmit = event => {
+  event.preventDefault();
+  launchPicked({ ip: $('direct-ip').value.trim(), port: $('direct-port').valueAsNumber,
+    password: $('direct-password').value }, 'direct-status', event.submitter);
+};
+$('direct-dialog').addEventListener('close', () => { $('direct-password').value = ''; });
 $('settings-form').onsubmit = async event => {
   event.preventDefault();
   const control = event.submitter;
   control.disabled = true;
   try {
     const old = directory;
-    const saved = await api.setInstallation($('dayz-directory').value, {
-      profile: $('profile').value, splash: $('no-splash').checked, pause: $('no-pause').checked, windowed: $('windowed').checked,
-    });
+    const { directory: edited, ...editedOptions } = settingsValues();
+    const saved = await api.setInstallation(edited, editedOptions);
     ({ directory, launchOptions: options } = saved);
+    settingsBaseline = JSON.stringify(settingsValues());
     $('settings-dialog').close();
     if (!old || old !== directory) refresh();
   } catch (error) {
     label('settings-status', readable(error));
   } finally {
-    control.disabled = false;
+    settingsChanged();
   }
 };
 let frame = 0;
 for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('scroll', () => {
+  scrolling = true;
+  clearTimeout(scrollIdle);
+  scrollIdle = setTimeout(() => {
+    scrolling = false;
+    if (queuedRows) {
+      const next = queuedRows;
+      queuedRows = null;
+      setRows(next);
+    } else scheduleVisibleDetails();
+  }, 170);
   if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(tab); });
 }, { passive: true });
-window.addEventListener('resize', () => paint(tab, true));
-setInterval(() => { if (pendingMods) loadMods(); }, 2500);
-api.onCatalogProgress(next => { if (refreshing) setRows(next); });
+window.addEventListener('resize', () => {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(() => { frame = 0; paint(tab, true); });
+});
+setInterval(() => {
+  if (pendingMods && !requestingMods) loadMods();
+  scheduleVisibleDetails();
+}, 2000);
+api.onCatalogProgress(next => { if (refreshing) setRows(next, true); });
 setLanguage(language);
-api.installation().then(result => {
+api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
+  const cached = await api.cachedCatalog();
+  if (cached.length) setRows(cached);
   return refresh();
 }).catch(error => {
   catalogError = error;

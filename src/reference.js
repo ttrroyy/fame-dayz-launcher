@@ -1,4 +1,5 @@
 const { isIPv4 } = require('node:net');
+const { formatVersion } = require('./domain');
 
 const URL = 'https://dayzsalauncher.com/api/v1/launcher/servers/dayz';
 let saved;
@@ -26,6 +27,11 @@ async function readReference() {
       const queryPort = row?.endpoint?.port;
       if (!publicIPv4(ip) || !Number.isInteger(port) || port < 1 || port > 65535 ||
           typeof row.name !== 'string' || typeof row.map !== 'string') return [];
+      const workshopMods = Array.isArray(row.mods) ? row.mods.slice(0, 255).flatMap(mod => {
+        const id = String(mod?.steamWorkshopId ?? '');
+        return /^[1-9]\d{0,19}$/u.test(id) && BigInt(id) <= 18446744073709551615n ?
+          [{ id, name: typeof mod.name === 'string' ? mod.name.slice(0, 120) : '' }] : [];
+      }) : undefined;
       const mods = Array.isArray(row.mods) ? {
         count: row.mods.length,
         names: row.mods.slice(0, 6).flatMap(mod => typeof mod?.name === 'string' ? [mod.name.slice(0, 100)] : []),
@@ -33,12 +39,12 @@ async function readReference() {
       const provisional = row.shard === 'private' && Number.isInteger(queryPort) && queryPort >= 1 && queryPort <= 65535 &&
         Number.isInteger(row.players) && Number.isInteger(row.maxPlayers);
       return [{
-        id: ip + ':' + port, ip, port, queryPort, name: row.name, map: row.map, mods,
+        id: ip + ':' + port, ip, port, queryPort, name: row.name, map: row.map, mods, workshopMods,
         provisional, official: row.shard === 'public', ping: null, players: row.players, slots: row.maxPlayers,
         password: row.password === true, firstPerson: row.firstPersonOnly === true, modded: Boolean(mods?.count),
         modNames: mods?.names, modCount: mods?.count,
         time: typeof row.time === 'string' ? row.time : '',
-        version: typeof row.version === 'string' ? row.version.replace(/\D/gu, '') : '',
+        version: formatVersion(row.version),
       }];
     });
     validUntil = Date.now() + 60_000;

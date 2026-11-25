@@ -7,6 +7,24 @@ function endpoint(ip, port) {
   return ip + ':' + port;
 }
 
+function formatVersion(version) {
+  const value = String(version || '').trim();
+  const parts = /^(\d)(\d{2})(\d{5,7})$/u.exec(value);
+  return parts ? [parts[1], Number(parts[2]), parts[3]].join('.') : value;
+}
+
+function launchParameters(value) {
+  if (/[\r\n\0]/u.test(value) || (value.match(/"/gu) || []).length % 2) {
+    throw new Error('Проверьте кавычки в дополнительных параметрах.');
+  }
+  const args = (value.match(/(?:[^"\s]+|"[^"]*")+/gu) || []).map(token => token.replaceAll('"', ''));
+  if (args.some(arg => !/^-[a-z][a-z0-9]*(?:=.*)?$/iu.test(arg) ||
+      /^-(?:exe|connect|port|password|mod|servermod|name|bepath|battleye|skipbattleye|nobattleye|nobe)(?:=|$)/iu.test(arg))) {
+    throw new Error('Дополнительные параметры должны быть в формате -параметр или -параметр=значение. Параметры подключения и BattlEye задаёт FDZL.');
+  }
+  return args;
+}
+
 function classify(tags) {
   const parts = tags.toLowerCase().split(',').map(tag => tag.trim());
   return {
@@ -132,21 +150,25 @@ function decodeMods(chunks) {
 }
 
 function launchArguments(server, modPaths, password, options = { splash: true }) {
-  endpoint(server.ip, server.port);
+  if (server) endpoint(server.ip, server.port);
   if (modPaths.some(path => /[;"]/u.test(path))) {
     throw new Error('В пути к моду обнаружен недопустимый символ.');
   }
   if (/["\r\n\0]/u.test(password)) throw new Error('Пароль содержит недопустимый символ.');
-  const args = ['0', '1', '0', '-exe', 'DayZ_x64.exe', '-connect=' + server.ip, '-port=' + server.port];
+  const args = ['0', '1', '0', '-exe', 'DayZ_x64.exe'];
+  if (server) args.push('-connect=' + server.ip, '-port=' + server.port);
   if (options.splash) args.push('-nosplash');
   if (options.pause) args.push('-nopause');
   if (options.windowed) args.push('-window');
+  if (options.noBenchmark) args.push('-nobenchmark');
+  if (options.scriptDebug) args.push('-scriptDebug=true');
   if (options.profile && !/["\r\n\0]/u.test(options.profile)) args.push('-name=' + options.profile);
   if (password) args.push('-password=' + password);
+  if (options.parameters) args.push(...launchParameters(options.parameters));
   if (modPaths.length) args.push('-mod=' + modPaths.join(';'));
   return args;
 }
 
 module.exports = {
-  endpoint, classify, mergeServer, titleKey, referenceTargets, filterCatalog, catalogWithReference, decodeMods, launchArguments,
+  endpoint, formatVersion, classify, mergeServer, titleKey, referenceTargets, filterCatalog, catalogWithReference, decodeMods, launchArguments, launchParameters,
 };

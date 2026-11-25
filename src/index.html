@@ -8,11 +8,13 @@
   <link rel="icon" href="fdzl.png">
   <link rel="stylesheet" href="style.css">
   <script src="i18n.js" defer></script>
+  <script src="data/emoji-shortcodes.js" defer></script>
+  <script src="changelog.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
-    <div class="brand"><img src="fdzl.png" width="31" height="31" alt="FDZL"><span id="status" role="status"></span></div>
+    <div class="brand"><img src="fdzl.png" width="31" height="31" alt=""><span id="status" role="status">FDZL</span></div>
     <div class="window-actions">
       <details id="language">
         <summary id="language-current" data-title="language"><span class="flag flag-ru" aria-hidden="true"></span><span id="language-name">Русский</span><span class="icon" data-icon="chevron" aria-hidden="true"></span></summary>
@@ -22,6 +24,7 @@
           <button data-lang="uk" lang="uk"><span class="flag flag-uk" aria-hidden="true"></span> Українська</button>
         </div>
       </details>
+      <button id="updates" class="top-button" data-title="updates"><span class="icon" data-icon="refresh" aria-hidden="true"></span><span data-text="updates"></span></button>
       <button id="settings" class="top-button" data-title="settings"><span class="icon" data-icon="settings" aria-hidden="true"></span><span data-text="settings"></span></button>
       <div class="window-controls">
         <button class="window-button" data-window="minimize" data-title="minimize"><span class="icon" data-icon="minimize" aria-hidden="true"></span></button>
@@ -43,6 +46,7 @@
           <option value="all" data-text="all"></option><option value="official" data-text="official"></option>
           <option value="community" data-text="community"></option>
         </select></label>
+        <label><span data-text="country"></span><select id="country"></select></label>
         <label><span data-text="map"></span><select id="map"></select></label>
         <label><span data-text="version"></span><select id="version"></select></label>
         <label><span data-text="maxPing"></span><select id="ping">
@@ -83,7 +87,7 @@
             <button id="empty-settings" data-text="openSettings" hidden></button>
           </div>
         </div>
-        <footer class="list-footer"><span id="range"></span><span id="server-counts"></span></footer>
+        <footer class="list-footer"><span id="range"></span><span id="server-counts" role="status"></span></footer>
       </section>
     </section>
     <section id="mods-page" class="page" hidden>
@@ -99,8 +103,9 @@
       <section class="list">
         <div class="table-scroll" id="library-scroll">
           <table class="library">
-            <colgroup><col><col class="col-state"><col class="col-size"><col class="col-date"><col class="col-mod-actions"></colgroup>
+            <colgroup><col class="col-star"><col><col class="col-state"><col class="col-size"><col class="col-date"><col class="col-mod-actions"></colgroup>
             <thead><tr>
+              <th scope="col"><span class="icon" data-icon="box" aria-hidden="true"></span><span class="sr-only" data-text="chooseMod"></span></th>
               <th scope="col" data-text="name"></th><th scope="col" data-text="state"></th>
               <th scope="col" data-text="size"></th><th scope="col" data-text="updated"></th>
               <th scope="col"><span class="sr-only" data-text="actions"></span></th>
@@ -113,51 +118,110 @@
       </section>
     </section>
   </main>
+  <footer class="launch-bar">
+    <span id="launch-status" role="status"></span>
+    <span id="picked-mod-count"></span>
+    <button type="button" id="direct-open" data-text="directConnect"></button>
+    <button type="button" id="launch-picked" class="primary" data-text="launchPicked"></button>
+  </footer>
   <dialog id="server-dialog" class="drawer" aria-labelledby="server-name">
     <div class="dialog-head"><button type="button" data-close="server-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 data-text="server"></h2></div>
     <section id="selection">
       <div class="server-meta"><span id="kind"></span><button id="favorite" aria-pressed="false"></button></div>
-      <h2 id="server-name"></h2><p id="server-address" class="address"></p>
+      <h2 id="server-name"></h2>
+      <div class="address"><span id="server-address"></span><button type="button" id="copy-address" class="symbol" data-title="copyAddress"><span class="icon" data-icon="copy" aria-hidden="true"></span></button><span id="copy-status" role="status"></span></div>
       <dl class="metrics">
         <div><dt data-text="players"></dt><dd id="server-players"></dd></div>
         <div><dt data-text="ping"></dt><dd id="server-ping"></dd></div>
         <div><dt data-text="map"></dt><dd id="server-map"></dd></div>
       </dl>
-      <div class="mods-head"><h3 data-text="workshopMods"></h3><button id="retry-mods" data-text="retry" hidden></button></div>
-      <p id="mod-status" role="status"></p><ul id="mods"></ul>
       <div class="connect">
         <label id="password-field" hidden><span data-text="serverPassword"></span><input id="password" type="password" maxlength="128"></label>
         <button id="download" data-text="installMods" hidden></button>
-        <button id="join" class="primary" data-text="join" disabled></button>
+        <button id="join-required" class="primary" data-text="installAndJoin" disabled></button>
+        <button id="join" data-text="joinPicked" disabled></button>
         <p id="join-status" role="status"></p>
       </div>
+      <div class="mods-head"><p id="mod-status" role="status"></p><button id="retry-mods" data-text="retry" hidden></button></div>
+      <details id="server-mod-list" class="mod-accordion">
+        <summary><span data-text="workshopMods"></span><span id="detail-mod-count"></span><span class="icon" data-icon="chevron" aria-hidden="true"></span></summary>
+        <ul id="mods"></ul>
+      </details>
     </section>
+  </dialog>
+  <dialog id="updates-dialog" class="drawer" aria-labelledby="updates-title">
+    <div class="dialog-head"><button type="button" data-close="updates-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="updates-title" data-text="updates"></h2></div>
+    <div class="update-actions">
+      <button type="button" id="check-updates" class="primary" data-text="checkUpdates"></button>
+      <button type="button" id="open-releases" data-text="releasePage"></button>
+    </div>
+    <p id="update-status" role="status"></p>
+    <div id="release-history"></div>
+  </dialog>
+  <dialog id="mod-dialog" class="drawer" aria-labelledby="mod-title">
+    <div class="dialog-head"><button type="button" data-close="mod-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="mod-title"></h2></div>
+    <dl class="metrics">
+      <div><dt data-text="state"></dt><dd id="mod-detail-state"></dd></div>
+      <div><dt data-text="size"></dt><dd id="mod-detail-size"></dd></div>
+      <div><dt data-text="updated"></dt><dd id="mod-detail-date"></dd></div>
+    </dl>
+    <button type="button" id="mod-open-workshop" data-text="openWorkshop"></button>
+  </dialog>
+  <dialog id="direct-dialog" aria-labelledby="direct-title">
+    <form id="direct-form">
+      <div class="dialog-head"><button type="button" data-close="direct-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="direct-title" data-text="directConnect"></h2></div>
+      <div class="direct-fields">
+        <label><span data-text="ipAddress"></span><input id="direct-ip" type="text" inputmode="decimal" autocomplete="off" placeholder="203.0.113.1" required></label>
+        <label><span data-text="port"></span><input id="direct-port" type="number" min="1" max="65535" value="2302" required></label>
+      </div>
+      <label><span data-text="serverPassword"></span><input id="direct-password" type="password" maxlength="128"></label>
+      <p id="direct-status" role="alert"></p>
+      <button type="submit" class="primary" data-text="join"></button>
+    </form>
   </dialog>
   <dialog id="settings-dialog" class="drawer" aria-labelledby="settings-title">
     <form id="settings-form">
       <div class="dialog-head"><button type="button" id="close-settings" data-close="settings-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="settings-title" data-text="settings"></h2></div>
       <div class="setting-block">
         <label for="dayz-directory" data-text="folder"></label>
-        <input id="dayz-directory" type="text" spellcheck="false" autocomplete="off" placeholder="D:\SteamLibrary\steamapps\common\DayZ" required>
-        <p data-text="folderHelp"></p>
+        <div class="path-picker">
+          <input id="dayz-directory" type="text" spellcheck="false" autocomplete="off" placeholder="D:\SteamLibrary\steamapps\common\DayZ" required>
+          <button id="browse-installation" type="button" data-text="browseFolder"></button>
+        </div>
       </div>
       <div class="setting-block">
         <label for="profile" data-text="profile"></label>
-        <input id="profile" type="text" maxlength="32" autocomplete="off">
+        <input id="profile" type="text" maxlength="128" autocomplete="off" placeholder=":crossed_swords:">
+        <div id="profile-preview" class="profile-preview" hidden></div>
         <div class="checks setting-options">
           <label><input id="no-splash" type="checkbox"><span data-text="noSplash"></span></label>
+          <label><input id="no-benchmark" type="checkbox"><span data-text="noBenchmark"></span></label>
           <label><input id="no-pause" type="checkbox"><span data-text="noPause"></span></label>
+          <label><input id="script-debug" type="checkbox"><span data-text="scriptDebug"></span></label>
           <label><input id="windowed" type="checkbox"><span data-text="windowed"></span></label>
+          <label><input id="run-as-admin" type="checkbox"><span data-text="runAsAdmin"></span></label>
         </div>
       </div>
+      <div class="setting-block">
+        <label for="extra-parameters" data-text="extraParameters"></label>
+        <input id="extra-parameters" type="text" spellcheck="false" maxlength="1500" placeholder="-world=empty">
+        <label for="extra-mods" data-text="extraMods"></label>
+        <input id="extra-mods" type="text" spellcheck="false" maxlength="2500" placeholder="D:\DayZMods\@MyMod;D:\DayZMods\@Example">
+        <label class="threads-row"><span data-text="queryThreads"></span><input id="query-threads" type="number" min="1" max="16" required></label>
+      </div>
+      <div class="setting-block setting-actions">
+        <button type="button" id="update-all-workshop" data-text="updateAll"></button>
+        <button type="button" id="unsubscribe-all-workshop" data-text="unsubscribeAll"></button>
+        <button type="button" data-open-local="settings" data-text="openDataFolder"></button>
+      </div>
       <p id="settings-status" role="alert"></p>
-      <button class="primary" type="submit" data-text="save"></button>
+      <button class="primary" id="settings-save" type="submit" data-text="save" disabled></button>
     </form>
   </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <form method="dialog">
       <h2 id="confirm-title" data-text="unsubscribe"></h2><p id="confirm-copy"></p>
-      <div class="confirm-actions"><button value="cancel" data-text="cancel"></button><button class="primary" value="yes" data-text="unsubscribe"></button></div>
+      <div class="confirm-actions"><button value="cancel" data-text="cancel"></button><button id="confirm-action" class="primary" value="yes" data-text="unsubscribe"></button></div>
     </form>
   </dialog>
 </body>

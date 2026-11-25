@@ -1,7 +1,7 @@
 const path = require('node:path');
 const koffi = require('koffi');
 const { setTimeout: delay } = require('node:timers/promises');
-const { classify, decodeMods, endpoint, mergeServer, referenceTargets, titleKey } = require('./domain');
+const { classify, decodeMods, endpoint, formatVersion, mergeServer, referenceTargets, titleKey } = require('./domain');
 
 const APP = 221100;
 const PTR = koffi.pointer('void');
@@ -47,7 +47,7 @@ function serverRow(details) {
   const ip = fromIp(row.ip);
   return {
     id: endpoint(ip, row.port), ip, port: row.port, queryPort: row.queryPort,
-    name: row.name.trim() || ip, map: row.map, version: String(row.version || ''),
+    name: row.name.trim() || ip, map: row.map, version: formatVersion(row.version),
     ping: Math.max(0, row.ping), players: row.players, slots: row.slots, bots: row.bots, password: row.password,
     time: row.tags.match(/(?:^|,)(\d{1,2}:\d{2})(?:,|$)/u)?.[1] || '',
     firstPerson: Number(String(row.version).slice(0, 3)) >= 130 ? !row.tags.split(',').includes('no3rd') : row.tags.split(',').includes('no3rd'),
@@ -197,7 +197,7 @@ class Steam {
     }
   }
 
-  async ping(target) {
+  async ping(target, strictTitle = true) {
     if (!Number.isInteger(target.queryPort) || target.queryPort < 1 || target.queryPort > 65535) return null;
     let complete = false;
     let row;
@@ -214,7 +214,7 @@ class Steam {
       if (handle === -1) return null;
       const deadline = Date.now() + 4500;
       while (!complete && Date.now() < deadline) await delay(75);
-      return row?.id === target.id && titleKey(row) === titleKey(target) ? row : null;
+      return row?.id === target.id && (!strictTitle || titleKey(row) === titleKey(target)) ? row : null;
     } finally {
       if (!complete && handle !== -1) this.cancelRules(this.matchmaking, handle);
       response.dispose();
@@ -269,7 +269,7 @@ class Steam {
       this.install(this.workshop, id, size, buffer, buffer.length, timestamp);
     const end = buffer.indexOf(0);
     const directory = success && end > 0 ? buffer.toString('utf8', 0, end) : '';
-    return { id: mod.id, name: mod.name, directory, updating: downloading, subscribed: Boolean(bits & 1),
+    return { id: mod.id, name: mod.name, directory, updating: downloading, needsUpdate: Boolean(bits & 8), subscribed: Boolean(bits & 1),
       bytes: Number(size.readBigUInt64LE()), updated: timestamp.readUInt32LE() * 1000 };
   }
 
