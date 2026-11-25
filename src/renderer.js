@@ -211,11 +211,13 @@ function updateServerList(anchor, remainder = 0) {
     return true;
   });
   const score = (row, key) => {
-    if (key === 'favorite') return Number(favorites.has(row.id));
+    if (key === 'favorite') return row.players;
     if (key === 'played') return played[row.id] || 0;
     return row[key];
   };
   visibleRows.sort((a, b) => {
+    const pinned = Number(favorites.has(b.id)) - Number(favorites.has(a.id));
+    if (pinned) return pinned;
     let order;
     if (sort === 'ping') {
       if (measuredPing(a) !== measuredPing(b)) return measuredPing(a) ? -1 : 1;
@@ -531,10 +533,47 @@ function scheduleVisibleDetails() {
     }
     for (const summary of summaries) modSummaries.set(summary.id, summary);
     const refreshed = new Map(pings.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value]] : []));
-    if (refreshed.size) setRows(rows.map(row => refreshed.get(row.id) || row), true);
-    else if (summaries.length) updateServerList();
-    else scheduleVisibleDetails();
+    if (refreshed.size || summaries.length) applyServerDetails(refreshed, summaries);
+    scheduleVisibleDetails();
   }, 250);
+}
+
+function applyServerDetails(refreshed, summaries) {
+  const updatedIds = new Set([...refreshed.keys(), ...summaries.map(summary => summary.id)]);
+  const catalogFields = ['official', 'offline', 'country', 'map', 'version', 'name', 'players', 'slots',
+    'password', 'modded', 'firstPerson'];
+  let needsSort = scrolling || sort === 'modCount' || refreshed.size > 0 && (sort === 'ping' || Number($('ping').value) > 0);
+  const next = refreshed.size ? rows.map(row => {
+    const updated = refreshed.get(row.id);
+    if (!updated) return row;
+    needsSort ||= catalogFields.some(key => row[key] !== updated[key]);
+    return updated;
+  }) : rows;
+  if (needsSort) {
+    setRows(next, true);
+    return;
+  }
+  const table = tableWindows.get('servers');
+  const previous = visibleRows;
+  rows = next;
+  if (refreshed.size) visibleRows = visibleRows.map(row => refreshed.get(row.id) || row);
+  if (table?.data === previous) {
+    table.data = visibleRows;
+    for (let index = table.start, node = table.before.nextSibling; index < table.end; index++) {
+      const old = node;
+      node = old.nextSibling;
+      const row = visibleRows[index];
+      if (!updatedIds.has(row.id)) continue;
+      const focus = old.contains(document.activeElement) && document.activeElement.dataset.key;
+      const replacement = serverRow(row);
+      old.replaceWith(replacement);
+      if (focus) replacement.querySelector('[data-key="' + focus + '"]')?.focus({ preventScroll: true });
+    }
+  }
+  if (selected && refreshed.has(selected.id)) {
+    selected = refreshed.get(selected.id);
+    updateDetailsHeader();
+  }
 }
 
 function resetScrollAndFilter() {
@@ -974,14 +1013,14 @@ async function workshopAll(action, control, picked) {
 }
 $('update-all-workshop').onclick = event => workshopAll('download', event.currentTarget);
 $('mods-update-all').onclick = $('update-all-workshop').onclick;
-function confirmUnsubscribe(event) {
+function confirmBulkUnsubscribe(event) {
   const control = event.currentTarget;
   const picked = control.id === 'mods-unsubscribe-picked' ? [...pickedMods] : undefined;
   const key = picked ? 'unsubscribePicked' : 'unsubscribeAll';
   confirmAction(tr(key), tr(key + 'Confirm'), () => workshopAll('unsubscribe', control, picked));
 }
 for (const id of ['unsubscribe-all-workshop', 'mods-unsubscribe-all', 'mods-unsubscribe-picked']) {
-  $(id).onclick = confirmUnsubscribe;
+  $(id).onclick = confirmBulkUnsubscribe;
 }
 $('empty-settings').onclick = openSettings;
 $('refresh').onclick = refresh;
@@ -1180,7 +1219,7 @@ for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('sc
 }, { passive: true });
 window.addEventListener('resize', () => {
   cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers', true); });
+  frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
 });
 setInterval(() => {
   if (pendingMods && !requestingMods) loadMods();
