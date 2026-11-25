@@ -740,8 +740,11 @@ function updateLibrary() {
   visibleMods = library.filter(mod => !query || (mod.name + ' ' + mod.id).toLowerCase().includes(query))
     .sort((a, b) => Number(pickedMods.has(b.id)) - Number(pickedMods.has(a.id)) || collator.compare(a.name, b.name));
   label('library-count', tr('modCount', fmt(visibleMods.length)));
+  const noMatches = Boolean(query || library.length);
+  label('library-title', tr('noMatches'));
+  show('library-title', !libraryBusy && !libraryError && noMatches);
   label('library-message', libraryBusy ? tr('checkingMods') : libraryError ? readable(libraryError) :
-    library.length ? tr('adjustFilters') : tr('noSubscriptions'));
+    noMatches ? tr('adjustFilters') : tr('noSubscriptions'));
   show('library-empty', !visibleMods.length);
   paint('mods', true);
 }
