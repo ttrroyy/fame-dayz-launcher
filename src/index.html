@@ -14,7 +14,7 @@
 </head>
 <body>
   <header class="titlebar">
-    <div class="brand"><img src="fdzl.png" width="31" height="31" alt=""><span id="status" role="status">FDZL</span></div>
+    <div class="brand"><span id="status" role="status">FDZL</span></div>
     <div class="window-actions">
       <details id="language">
         <summary id="language-current" data-title="language"><span class="flag flag-ru" aria-hidden="true"></span><span id="language-name">Русский</span><span class="icon" data-icon="chevron" aria-hidden="true"></span></summary>
@@ -84,7 +84,7 @@
             <button id="empty-settings" data-text="openSettings" hidden></button>
           </div>
         </div>
-        <footer class="list-footer"><span id="range"></span><span id="server-counts" role="status"></span></footer>
+        <footer class="list-footer"><span id="range"></span><span id="server-copy-status" role="status"></span><span id="server-counts" role="status"></span></footer>
       </section>
     </section>
     <section id="mods-page" class="page" hidden>
@@ -92,9 +92,12 @@
         <h1 data-text="filters"></h1>
         <input id="mod-search" type="search" autocomplete="off" data-placeholder="modSearch" data-title="modSearch">
         <div class="filter-actions">
-          <button id="mod-reset" data-text="reset"></button>
+          <button id="mod-reset" data-text="clearPicked"></button>
           <button id="workshop-browse" data-text="openWorkshop"></button>
           <button id="mods-reload" class="primary" data-text="refresh"></button>
+          <button id="mods-update-all" data-text="updateAll"></button>
+          <button id="mods-unsubscribe-picked" data-text="unsubscribePicked"></button>
+          <button id="mods-unsubscribe-all" data-text="unsubscribeAll"></button>
         </div>
       </aside>
       <section class="list">
@@ -116,7 +119,13 @@
     </section>
   </main>
   <footer class="launch-bar">
-    <span id="launch-status" role="status"></span>
+    <div class="launch-feedback">
+      <span id="launch-status" role="status"></span>
+      <details id="launch-log" hidden>
+        <summary data-text="launchLog"></summary>
+        <ol id="launch-entries"></ol>
+      </details>
+    </div>
     <button type="button" id="cancel-join" data-text="cancel" hidden></button>
     <span id="picked-mod-count"></span>
     <button type="button" id="direct-open" data-text="directConnect"></button>
@@ -141,7 +150,7 @@
         <p id="join-status" role="status"></p>
       </div>
       <div class="mods-head"><p id="mod-status" role="status"></p><button id="retry-mods" data-text="retry" hidden></button></div>
-      <details id="server-mod-list" class="mod-accordion">
+      <details id="server-mod-list" class="mod-accordion" open>
         <summary><span data-text="workshopMods"></span><span id="detail-mod-count"></span><span class="icon" data-icon="chevron" aria-hidden="true"></span></summary>
         <ul id="mods"></ul>
       </details>
@@ -156,15 +165,6 @@
     <p id="update-status" role="status"></p>
     <div id="release-history"></div>
   </dialog>
-  <dialog id="mod-dialog" class="drawer" aria-labelledby="mod-title">
-    <div class="dialog-head"><button type="button" data-close="mod-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="mod-title"></h2></div>
-    <dl class="metrics">
-      <div><dt data-text="state"></dt><dd id="mod-detail-state"></dd></div>
-      <div><dt data-text="size"></dt><dd id="mod-detail-size"></dd></div>
-      <div><dt data-text="updated"></dt><dd id="mod-detail-date"></dd></div>
-    </dl>
-    <button type="button" id="mod-open-workshop" data-text="openWorkshop"></button>
-  </dialog>
   <dialog id="direct-dialog" aria-labelledby="direct-title">
     <form id="direct-form">
       <div class="dialog-head"><button type="button" data-close="direct-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="direct-title" data-text="directConnect"></h2></div>
@@ -174,7 +174,9 @@
       </div>
       <label><span data-text="serverPassword"></span><input id="direct-password" type="password" maxlength="128"></label>
       <p id="direct-status" role="alert"></p>
-      <button type="submit" class="primary" data-text="join"></button>
+      <button type="submit" class="primary" value="required" data-text="join"></button>
+      <button type="submit" value="picked" data-text="launchPicked"></button>
+      <button type="submit" value="install" data-text="installMods"></button>
     </form>
   </dialog>
   <dialog id="settings-dialog" class="drawer" aria-labelledby="settings-title">

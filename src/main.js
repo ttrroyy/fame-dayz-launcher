@@ -4,7 +4,7 @@ const { mkdir, readdir, readFile, rename, writeFile, stat } = require('node:fs/p
 const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
 const Steam = require('./steam');
-const { findDayz, validInstall, startSteamIfNeeded } = require('./install');
+const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded, dayzIsRunning } = require('./install');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
 const country = require('./country');
@@ -23,6 +23,7 @@ const modRequests = new Map();
 const verification = new Map();
 const verified = new Map();
 const remembered = new Map();
+const directServers = new Map();
 let referenceById = new Map();
 let cacheWrite = Promise.resolve();
 let retrySteamAt = 0;
@@ -39,9 +40,34 @@ function getSteam() {
 }
 
 function getServer(id) {
-  const server = catalog.get(id);
+  const server = catalog.get(id) || directServers.get(id);
   if (!server) throw new Error('Выберите сервер из каталога Steam.');
   return server;
+}
+
+async function resolveDirect(address) {
+  const { ip, port } = address || {};
+  const id = endpoint(ip, port);
+  function store(server) {
+    if (!directServers.has(id) && directServers.size >= 64) directServers.delete(directServers.keys().next().value);
+    directServers.set(id, server);
+  }
+  const known = catalog.get(id) || directServers.get(id) || referenceById.get(id) || remembered.get(id)?.server;
+  if (known) {
+    if (!catalog.has(id) && !directServers.has(id)) store({ ...known, provisional: true });
+    return id;
+  }
+  const queryPorts = [...new Set([port + 3, port, 27016])].filter(value => value <= 65535);
+  const replies = await Promise.all(queryPorts.map(queryPort => pingServer({ id, ip, port, queryPort })));
+  const server = replies.find(reply => reply?.reportedGamePort || reply?.queryPort === port);
+  if (server) store(withCountry(server));
+  else {
+    const reference = (await readReference()).find(row => row.id === id);
+    if (!reference) throw new Error('Не удалось найти список модов по этому адресу. Проверьте игровой IP и порт.');
+    referenceById.set(id, reference);
+    store({ ...reference, provisional: true });
+  }
+  return id;
 }
 
 function verifyServer(server) {
@@ -55,7 +81,7 @@ function verifyServer(server) {
       }
       return direct;
     })().then(latest => {
-      if (!latest || !catalog.has(server.id)) throw new Error('Сервер не ответил на запрос.');
+      if (!latest || !catalog.has(server.id) && !directServers.has(server.id)) throw new Error('Сервер не ответил на запрос.');
       if (!filterCatalog([latest]).length || server.official !== latest.official) {
         throw new Error('Сервер прислал недействительные данные.');
       }
@@ -65,8 +91,10 @@ function verifyServer(server) {
         modCount: latest.modded ? (sameTitle ? server.modCount : undefined) : 0,
         modNames: latest.modded && sameTitle ? server.modNames : [],
       });
-      verified.set(merged.id, merged);
-      catalog.set(merged.id, merged);
+      if (catalog.has(merged.id)) {
+        verified.set(merged.id, merged);
+        catalog.set(merged.id, merged);
+      } else directServers.set(merged.id, merged);
       return merged;
     }).finally(() => { verification.delete(server.id); });
     verification.set(server.id, task);
@@ -131,7 +159,7 @@ function selectCatalog(rows) {
   const result = new Map(rows.map(row => [row.id, withCountry(row)]));
   for (const { server } of remembered.values()) {
     if (!result.has(server.id)) result.set(server.id, withCountry({
-      ...server, offline: true, players: 0, ping: null,
+      ...server, offline: true, players: 0, queue: 0, ping: null,
     }));
   }
   catalog = result;
@@ -176,11 +204,33 @@ async function installedStates(mods) {
   }));
 }
 
+async function requireGameStopped() {
+  if (await dayzIsRunning()) throw new Error('DayZ уже запущена.');
+  if (launched) throw new Error('DayZ уже запускается.');
+}
+
+function launchProgress(stage) {
+  if (!window.isDestroyed()) window.webContents.send('launch-progress', stage);
+}
+
 async function launchGame(server, modIds, password) {
+  await requireGameStopped();
+  if (launched) throw new Error('DayZ уже запускается.');
+  const token = {};
+  launched = token;
+  try {
+    await startGame(server, modIds, password);
+  } finally {
+    if (launched === token) launched = null;
+  }
+}
+
+async function startGame(server, modIds, password) {
   if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
   if (typeof password !== 'string' || password.length > 128 || server?.password && !password) {
     throw new Error('Введите пароль сервера.');
   }
+  launchProgress('checkingLaunchMods');
   if (!Array.isArray(modIds) || modIds.length > 512 ||
       modIds.some(id => typeof id !== 'string' || !/^[1-9]\d{0,19}$/u.test(id) || BigInt(id) > 18446744073709551615n)) {
     throw new Error('Некорректный список модов Steam Workshop.');
@@ -197,27 +247,27 @@ async function launchGame(server, modIds, password) {
       (await Promise.all(modPaths.map(folder => stat(folder).then(result => result.isDirectory(), () => false)))).includes(false)) {
     throw new Error('Дождитесь установки всех выбранных модов в Steam.');
   }
-  if (launched) throw new Error('DayZ уже запускается.');
+  if (await dayzIsRunning()) throw new Error('DayZ уже запущена.');
   const args = launchArguments(server, [...new Set(modPaths)], password, launchOptions);
   const executable = path.join(directory, 'DayZ_BE.exe');
+  launchProgress('startingBattleye');
   if (launchOptions.runAsAdmin) {
-    launched = true;
-    try { await launchElevated(executable, args, directory, () => { launched = null; }); }
-    catch (error) { launched = null; throw error; }
-    return;
-  }
-  const child = spawn(executable, args,
-    { cwd: directory, detached: true, stdio: 'ignore', windowsHide: true });
-  launched = child;
-  child.once('exit', () => { if (launched === child) launched = null; });
-  await new Promise((resolve, reject) => {
-    child.once('spawn', resolve);
-    child.once('error', () => {
-      if (launched === child) launched = null;
-      reject(new Error('Не удалось запустить DayZ через BattlEye.'));
+    await launchElevated(executable, args, directory, () => {});
+  } else {
+    const child = spawn(executable, args, { cwd: directory, detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => {
+      child.once('spawn', resolve);
+      child.once('error', () => reject(new Error('Не удалось запустить DayZ через BattlEye.')));
     });
-  });
-  child.unref();
+    child.unref();
+  }
+  launchProgress('waitingDayz');
+  const deadline = Date.now() + 45_000;
+  do {
+    if (await dayzIsRunning()) return;
+    await sleep(1000);
+  } while (Date.now() < deadline && !window.isDestroyed());
+  throw new Error('DayZ не запустилась за 45 секунд.');
 }
 
 function configPath() {
@@ -248,7 +298,7 @@ app.whenReady().then(async () => {
   const savedProfile = saved?.launchOptions?.profile;
   launchOptions = { splash: true, threads: 8, ...saved?.launchOptions,
     profile: typeof savedProfile === 'string' && savedProfile.trim() || 'Survivor' };
-  directory = await validInstall(saved?.directory) ? saved.directory : await findDayz();
+  directory = await validInstall(saved?.directory) ? normalizeInstallPath(saved.directory) : await findDayz();
   window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 730, minHeight: 460,
     frame: false, thickFrame: true, resizable: true, backgroundColor: '#101011', show: false,
@@ -290,7 +340,7 @@ app.whenReady().then(async () => {
   handle('set-installation', async (input, options) => {
     const next = typeof input === 'string' ? input.trim().replace(/^"(.*)"$/u, '$1') : '';
     if (!await validInstall(next)) throw new Error('Выберите папку, содержащую DayZ_x64.exe, DayZ_BE.exe и steam_api64.dll.');
-    const normalized = path.normalize(next);
+    const normalized = normalizeInstallPath(next);
     if (normalized !== directory && (refresh || steam)) {
       throw new Error('Перезапустите FDZL, чтобы сменить папку после подключения к Steam.');
     }
@@ -418,9 +468,17 @@ app.whenReady().then(async () => {
       }
       const started = Date.now();
       let stableSince = 0;
+      let lastProgress;
       while (!window.isDestroyed() && Date.now() - started < 20 * 60_000) {
         await sleep(650);
+        if (window.isDestroyed()) break;
         const current = steam.modState({ id });
+        const progress = current.updating ? steam.modDownloadProgress(id) : null;
+        const progressKey = progress ? progress.downloaded + '/' + progress.total : '';
+        if (lastProgress !== progressKey) {
+          lastProgress = progressKey;
+          window.webContents.send('workshop-progress', id, progress);
+        }
         if (!current.directory || current.updating || current.needsUpdate) stableSince = 0;
         else if (!stableSince) stableSince = Date.now();
         if (stableSince && Date.now() - stableSince >= 1800 && Date.now() - started >= 3200) return;
@@ -431,15 +489,13 @@ app.whenReady().then(async () => {
       throw new Error('Steam не принял запрос на отписку.');
     }
   });
-  handle('workshop-all', async action => {
+  handle('workshop-all', (action, picked) => {
     const client = getSteam();
-    const ids = client.subscriptions().map(BigInt);
     if (action !== 'download' && action !== 'unsubscribe') throw new Error('Недопустимый запрос.');
-    let accepted = 0;
-    for (const id of ids) {
-      if (action === 'download' ? client.download(client.workshop, id, false) : client.unsubscribe(client.workshop, id)) accepted++;
-    }
-    return accepted;
+    if (picked !== undefined && (action !== 'unsubscribe' || !Array.isArray(picked))) throw new Error('Недопустимый запрос.');
+    const chosen = picked === undefined ? null : new Set(picked);
+    return client.subscriptions().filter(id => (!chosen || chosen.has(id)) &&
+      (action === 'download' ? client.download(client.workshop, BigInt(id), false) : client.unsubscribe(client.workshop, BigInt(id))));
   });
 
   handle('download', async id => {
@@ -454,10 +510,14 @@ app.whenReady().then(async () => {
   });
 
   handle('join', async (id, password, picked) => {
+    await requireGameStopped();
     const server = await getLiveServer(id);
     const ids = picked ?? (await getMods(server)).map(mod => mod.id);
-    return launchGame(server, ids, password);
+    await launchGame(server, ids, password);
+    return ids;
   });
+  handle('check-game-stopped', requireGameStopped);
+  handle('resolve-direct', resolveDirect);
   handle('launch', async (address, picked) => {
     const target = address ? { ip: address.ip, port: address.port } : null;
     if (target) endpoint(target.ip, target.port);

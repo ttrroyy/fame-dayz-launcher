@@ -1,7 +1,7 @@
 const path = require('node:path');
 const koffi = require('koffi');
 const { setTimeout: delay } = require('node:timers/promises');
-const { classify, decodeMods, endpoint, formatVersion, mergeServer, referenceTargets, titleKey } = require('./domain');
+const { classify, decodeMods, endpoint, formatVersion, mergeServer, queueSize, referenceTargets, titleKey } = require('./domain');
 
 const APP = 221100;
 const PTR = koffi.pointer('void');
@@ -48,7 +48,7 @@ function serverRow(details) {
   return {
     id: endpoint(ip, row.port), ip, port: row.port, queryPort: row.queryPort,
     name: row.name.trim() || ip, map: row.map, version: formatVersion(row.version),
-    ping: Math.max(0, row.ping), players: row.players, slots: row.slots, bots: row.bots, password: row.password,
+    ping: Math.max(0, row.ping), players: row.players, slots: row.slots, bots: row.bots, password: row.password, queue: queueSize(row.tags),
     time: row.tags.match(/(?:^|,)(\d{1,2}:\d{2})(?:,|$)/u)?.[1] || '',
     firstPerson: Number(String(row.version).slice(0, 3)) >= 130 ? !row.tags.split(',').includes('no3rd') : row.tags.split(',').includes('no3rd'),
     ...classify(row.tags),
@@ -82,6 +82,7 @@ class Steam {
       install: 'bool SteamAPI_ISteamUGC_GetItemInstallInfo(void *, uint64_t, void *, void *, uint32_t, void *)',
       subscribe: 'uint64_t SteamAPI_ISteamUGC_SubscribeItem(void *, uint64_t)',
       download: 'bool SteamAPI_ISteamUGC_DownloadItem(void *, uint64_t, bool)',
+      downloadInfo: 'bool SteamAPI_ISteamUGC_GetItemDownloadInfo(void *, uint64_t, void *, void *)',
       subscribedCount: 'uint32_t SteamAPI_ISteamUGC_GetNumSubscribedItems(void *, bool)',
       subscribedItems: 'uint32_t SteamAPI_ISteamUGC_GetSubscribedItems(void *, void *, uint32_t, bool)',
       unsubscribe: 'uint64_t SteamAPI_ISteamUGC_UnsubscribeItem(void *, uint64_t)',
@@ -279,6 +280,14 @@ class Steam {
     const ids = Buffer.alloc(count * 8);
     const copied = this.subscribedItems(this.workshop, ids, count, true);
     return Array.from({ length: Math.min(count, copied) }, (_, index) => String(ids.readBigUInt64LE(index * 8)));
+  }
+
+  modDownloadProgress(id) {
+    const downloaded = Buffer.alloc(8);
+    const total = Buffer.alloc(8);
+    if (!this.downloadInfo(this.workshop, BigInt(id), downloaded, total)) return null;
+    const bytesTotal = Number(total.readBigUInt64LE());
+    return bytesTotal ? { downloaded: Math.min(bytesTotal, Number(downloaded.readBigUInt64LE())), total: bytesTotal } : null;
   }
 
   queue(mod) {

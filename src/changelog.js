@@ -1,5 +1,22 @@
 const changelog = [
   {
+    version: '0.3.4',
+    changes: [
+      ['Три действия для прямого подключения, запуск без модов и журнал с проверкой процесса DayZ.',
+        'Three direct connection actions, vanilla launch and a log that tracks the DayZ process.',
+        'Три дії прямого підключення, запуск без модів і журнал із перевіркою процесу DayZ.'],
+      ['Моды сервера раскрыты по умолчанию. Выбранные моды вверху списка, обновить все можно из вкладки «Моды».',
+        'Server mods open by default. Selected mods move to the top, and all mods can be updated from the Mods tab.',
+        'Моди сервера розгорнуті за замовчуванням. Вибрані моди вгорі, усі моди можна оновити з вкладки «Моди».'],
+      ['После запуска с модами сервера они автоматически отмечаются во вкладке «Моды».',
+        'Launching with server mods automatically selects them in the Mods tab.',
+        'Після запуску з модами сервера вони автоматично позначаються у вкладці «Моди».'],
+      ['В таблице видна очередь сервера. Моды открываются в Workshop, показывают ход загрузки и поддерживают массовую отписку.',
+        'The server table shows queue size. Mods open in Workshop, show download progress, and support bulk unsubscribe.',
+        'У таблиці видно чергу сервера. Моди відкриваються у Workshop, показують перебіг завантаження й підтримують масову відписку.'],
+    ],
+  },
+  {
     version: '0.3.3',
     changes: [
       ['Пинг отображается после прямого UDP-ответа. Дата и карта выровнены по заголовкам.',

@@ -4,6 +4,12 @@ const { readFile, stat } = require('node:fs/promises');
 const path = require('node:path');
 const exec = promisify(execFile);
 
+async function dayzIsRunning() {
+  const { stdout } = await exec('tasklist.exe', ['/FI', 'IMAGENAME eq DayZ_x64.exe', '/FO', 'CSV', '/NH'],
+    { windowsHide: true, timeout: 5000 });
+  return /^"DayZ_x64\.exe",/imu.test(stdout);
+}
+
 async function steamRoots() {
   const registry = await exec('reg.exe', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'],
     { windowsHide: true }).then(({ stdout }) => stdout.match(/REG_SZ\s+([^\r\n]+)/u)?.[1].trim(), () => null);
@@ -34,6 +40,10 @@ async function validInstall(directory) {
   return files.every(Boolean);
 }
 
+function normalizeInstallPath(directory) {
+  return path.normalize(directory).replace(/^[a-z](?=:)/u, letter => letter.toUpperCase());
+}
+
 async function findDayz() {
   for (const root of await steamRoots()) {
     const descriptor = await readFile(path.join(root, 'steamapps', 'libraryfolders.vdf'), 'utf8').catch(() => '');
@@ -45,10 +55,10 @@ async function findDayz() {
       const name = manifest.match(/"installdir"\s+"([^"\\/]+)"/iu)?.[1] || 'DayZ';
       if (name === '.' || name === '..') continue;
       const directory = path.join(steamapps, 'common', name);
-      if (await validInstall(directory)) return directory;
+      if (await validInstall(directory)) return normalizeInstallPath(directory);
     }
   }
   return null;
 }
 
-module.exports = { findDayz, validInstall, startSteamIfNeeded };
+module.exports = { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded, dayzIsRunning };

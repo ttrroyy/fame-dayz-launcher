@@ -1,5 +1,5 @@
 const { createSocket } = require('node:dgram');
-const { classify, formatVersion } = require('./domain');
+const { classify, formatVersion, queueSize } = require('./domain');
 
 const request = Buffer.concat([Buffer.from([255, 255, 255, 255, 0x54]), Buffer.from('Source Engine Query\0')]);
 
@@ -27,9 +27,11 @@ function decodeInfo(packet, target, ping) {
   at++;
   const version = formatVersion(string());
   const flags = packet[at++] || 0;
+  let reportedGamePort = false;
   if (flags & 0x80) {
     const reportedPort = packet.readUInt16LE(at);
     if (reportedPort && reportedPort !== target.port) return null;
+    reportedGamePort = reportedPort === target.port;
     at += 2;
   }
   if (flags & 0x10) at += 8;
@@ -42,7 +44,8 @@ function decodeInfo(packet, target, ping) {
   const minor = Number(version.split('.')[1]);
   return {
     id: target.id, ip: target.ip, port: target.port, queryPort: target.queryPort,
-    name: name || target.name, map, players, slots, bots, password, version, ping,
+    reportedGamePort,
+    name: name || target.name, map, players, slots, bots, password, version, ping, queue: queueSize(tags),
     time: keys.find(key => /^\d{1,2}:\d{2}$/u.test(key)) || '',
     firstPerson: minor >= 30 ? !keys.includes('no3rd') : keys.includes('no3rd'),
     ...classify(tags),

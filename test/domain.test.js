@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { classify, mergeServer, filterCatalog, catalogWithReference, referenceTargets, decodeMods, launchArguments, launchParameters, formatVersion } = require('../src/domain');
+const { classify, mergeServer, filterCatalog, catalogWithReference, referenceTargets, decodeMods, launchArguments, launchParameters, formatVersion, queueSize } = require('../src/domain');
+const { normalizeInstallPath } = require('../src/install');
 const { newerThan } = require('../src/updates');
 const { decodeInfo } = require('../src/ping');
 const country = require('../src/country');
@@ -102,14 +103,23 @@ test('direct ping decodes a DayZ reply separately from its query port', () => {
     Buffer.from([0, 0, 21, 60, 0, 100, 119, 1, 1]),
     Buffer.from('1.30.164289\0'),
     Buffer.from([0xa0]), port,
-    Buffer.from('battleye,external,mod,13:15\0'),
+    Buffer.from('battleye,external,mod,13:15,lqs12\0'),
   ]);
   const server = { id: '192.0.2.1:2302', ip: '192.0.2.1', port: 2302, queryPort: 2305 };
   const outcome = decodeInfo(payload, server, 27);
   assert.equal(outcome.queryPort, 2305);
   assert.equal(outcome.ping, 27);
   assert.equal(outcome.players, 21);
+  assert.equal(outcome.queue, 12);
+  assert.equal(outcome.reportedGamePort, true);
   assert.equal(outcome.password, true);
   assert.equal(outcome.modded, true);
   assert.equal(decodeInfo(payload, { ...server, port: 2303 }, 27), null);
+});
+
+test('server queue is optional and drive letters keep standard Windows casing', () => {
+  assert.equal(queueSize('battleye,lqs0'), 0);
+  assert.equal(queueSize('battleye,lqs12extra'), 0);
+  assert.equal(queueSize('battleye'), 0);
+  assert.equal(normalizeInstallPath('c:\\Programs\\Steam\\DayZ'), 'C:\\Programs\\Steam\\DayZ');
 });

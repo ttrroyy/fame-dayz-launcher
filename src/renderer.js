@@ -37,10 +37,10 @@ let updateResult;
 let checkingUpdates = false;
 let refreshing = false;
 let catalogError;
-let partial = false;
 let catalogLoaded = false;
 let libraryBusy = false;
 let libraryError;
+let changingSubscriptions = false;
 let pendingMods = false;
 let checkingMods = false;
 let joining = false;
@@ -91,6 +91,9 @@ function tr(key, ...values) {
 }
 
 function readable(error) {
+  const message = error?.message || '';
+  if (message === 'DayZ уже запущена.') return tr('dayzRunning');
+  if (message === 'DayZ не запустилась за 45 секунд.') return tr('dayzTimeout');
   if (language === 'ru') return error?.message || tr('operationFailed');
   const text = error?.message || '';
   if (text.includes('Перезапустите FDZL')) return tr('restartFolder');
@@ -104,7 +107,7 @@ function readable(error) {
 const label = (id, text) => { $(id).textContent = text; };
 const show = (id, visible) => { $(id).hidden = !visible; };
 const fmt = value => numberFormat.format(value);
-const population = row => row.players + ' / ' + row.slots;
+const population = row => row.players + ' / ' + row.slots + (row.queue > 0 ? ' (+' + fmt(row.queue) + ')' : '');
 const measuredPing = row => row.pingSource === 'udp' && Number.isFinite(row.ping);
 const ping = row => measuredPing(row) ? row.ping + ' ' + tr('ms') : '—';
 const mapName = value => mapNames[value.toLowerCase()] || value;
@@ -232,7 +235,6 @@ function updateServerList(anchor, remainder = 0) {
   label('server-counts', [
     refreshing ? tr('updating') : catalogError ? tr('offlineCatalog') : '',
     tr('counts', fmt(official), fmt(rows.length - official)),
-    partial ? tr('partial') : '',
   ].filter(Boolean).join(' · '));
   show('empty', !visibleRows.length);
   const emptyTitle = refreshing ? 'updating' : catalogError ? 'offlineCatalog' : rows.length ? 'noMatches' : 'servers';
@@ -337,7 +339,7 @@ function serverRow(server) {
   reload.dataset.key = 'refresh';
   const join = iconButton('play', tr('join'), () => openServer(server), 'symbol play');
   join.dataset.key = 'join';
-  const copy = iconButton('copy', tr('copyAddress'), () => copyAddress(server.id, 'server-counts'));
+  const copy = iconButton('copy', tr('copyAddress'), () => copyAddress(server.id, 'server-copy-status'));
   copy.dataset.key = 'copy';
   actions.append(copy, reload, join);
   return row;
@@ -349,17 +351,43 @@ function modState(mod) {
 }
 
 function fileSize(bytes) {
-  if (!bytes) return '—';
+  if (!Number.isFinite(bytes)) return '—';
   const unit = bytes >= 1073741824 ? [1073741824, 'gigabyte'] :
-    bytes >= 1048576 ? [1048576, 'megabyte'] : [1024, 'kilobyte'];
+    bytes >= 1048576 ? [1048576, 'megabyte'] : bytes >= 1024 ? [1024, 'kilobyte'] : [1, 'byte'];
   return new Intl.NumberFormat(locale[language], { style: 'unit', unit: unit[1], maximumFractionDigits: 1 })
     .format(bytes / unit[0]);
 }
 
 const libraryState = new Map();
+const workshopProgress = new Map();
+
+function renderModDownload(row, mod) {
+  const progress = workshopProgress.get(mod.id);
+  const state = row.querySelector('.mod-state');
+  state.textContent = progress ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod);
+  state.title = state.textContent;
+  row.style.setProperty('--mod-progress', progress ? 100 * progress.downloaded / progress.total + '%' : '0%');
+}
+
+api.onWorkshopProgress((id, progress) => {
+  if (libraryState.get(id) !== 'download') return;
+  if (progress) workshopProgress.set(id, progress);
+  else workshopProgress.delete(id);
+  const row = $('library').querySelector('tr[data-id="' + CSS.escape(id) + '"]');
+  const mod = library.find(item => item.id === id);
+  if (row && mod) renderModDownload(row, mod);
+});
+
 function showPickedCount() {
   label('picked-mod-count', tr('pickedCount', fmt(pickedMods.size)));
-  $('launch-picked').disabled = !pickedMods.size;
+  $('launch-picked').disabled = joining;
+  $('mod-reset').disabled = !pickedMods.size && !$('mod-search').value;
+  $('mods-unsubscribe-picked').disabled = !pickedMods.size || changingSubscriptions;
+}
+
+function savePickedMods() {
+  localStorage.setItem('fdzl-launch-mods', JSON.stringify([...pickedMods]));
+  showPickedCount();
 }
 
 function checkbox(checked, disabled, description, change) {
@@ -377,18 +405,21 @@ function libraryRow(mod) {
   const row = document.createElement('tr');
   row.dataset.id = mod.id;
   row.classList.add('click-row');
-  row.onclick = event => { if (!event.target.closest('button, input, a')) openMod(mod); };
+  const openWorkshop = () => libraryAction('workshop', mod);
+  row.onclick = event => { if (!event.target.closest('button, input, a')) openWorkshop(); };
   const pick = checkbox(pickedMods.has(mod.id), !mod.installed, tr('chooseMod') + ' · ' + mod.name, checked => {
     if (checked) pickedMods.add(mod.id);
     else pickedMods.delete(mod.id);
-    localStorage.setItem('fdzl-launch-mods', JSON.stringify([...pickedMods]));
-    showPickedCount();
+    savePickedMods();
+    $('library-scroll').scrollTop = 0;
+    updateLibrary();
   });
   cell(row, '', 'checkbox-cell').append(pick);
-  const name = button(mod.name, mod.name, () => openMod(mod), 'row-name cell-ellipsis');
+  const name = button(mod.name, tr('openWorkshop') + ' · ' + mod.name, openWorkshop, 'row-name cell-ellipsis');
   name.dataset.key = 'name';
   row.insertCell().append(name);
-  cell(row, modState(mod));
+  cell(row, '', 'mod-state');
+  renderModDownload(row, mod);
   cell(row, fileSize(mod.bytes), 'muted');
   cell(row, mod.updated ? dateFormat.format(mod.updated) : '—', 'muted');
   const actions = row.insertCell();
@@ -400,15 +431,6 @@ function libraryRow(mod) {
   folder.disabled = !mod.installed;
   actions.append(reload, folder, remove);
   return row;
-}
-
-function openMod(mod) {
-  label('mod-title', mod.name);
-  label('mod-detail-state', modState(mod));
-  label('mod-detail-size', fileSize(mod.bytes));
-  label('mod-detail-date', mod.updated ? dateFormat.format(mod.updated) : '—');
-  $('mod-open-workshop').onclick = () => libraryAction('workshop', mod);
-  $('mod-dialog').showModal();
 }
 
 const tableWindows = new Map();
@@ -529,12 +551,20 @@ async function refreshOne(server, control) {
   }
 }
 
+const statusTimers = new Map();
+function setStatus(id, message, dismiss = false) {
+  clearTimeout(statusTimers.get(id));
+  statusTimers.delete(id);
+  label(id, message);
+  if (dismiss) statusTimers.set(id, setTimeout(() => setStatus(id, ''), 3500));
+}
+
 async function copyAddress(id, status) {
   try {
     await api.copyAddress(id);
-    label(status, tr('copied') + ' · ' + id);
+    setStatus(status, tr('copied'), true);
   } catch (error) {
-    label(status, readable(error));
+    setStatus(status, readable(error), true);
   }
 }
 
@@ -588,8 +618,8 @@ function openServer(server) {
   requestingMods = false;
   revision++;
   $('password').value = '';
-  $('server-mod-list').open = false;
-  label('copy-status', '');
+  $('server-mod-list').open = true;
+  setStatus('copy-status', '');
   renderDetails();
   $('server-dialog').showModal();
   if (server.provisional) refreshOne(server, document.createElement('button'));
@@ -631,7 +661,6 @@ async function refresh() {
   updateServerList();
   try {
     const result = await api.catalog();
-    partial = result.partial;
     catalogLoaded = true;
     setRows(result.rows);
   } catch (error) {
@@ -646,7 +675,7 @@ async function refresh() {
 function updateLibrary() {
   const query = $('mod-search').value.trim().toLowerCase();
   visibleMods = library.filter(mod => !query || (mod.name + ' ' + mod.id).toLowerCase().includes(query))
-    .sort((a, b) => collator.compare(a.name, b.name));
+    .sort((a, b) => Number(pickedMods.has(b.id)) - Number(pickedMods.has(a.id)) || collator.compare(a.name, b.name));
   label('library-count', tr('modCount', fmt(visibleMods.length)));
   label('library-message', libraryBusy ? tr('checkingMods') : libraryError ? readable(libraryError) :
     library.length ? tr('adjustFilters') : tr('noSubscriptions'));
@@ -670,24 +699,29 @@ async function loadLibrary() {
 }
 
 async function libraryAction(action, mod) {
+  if (action === 'workshop') {
+    try { await api.libraryAction(action, mod.id); }
+    catch (error) { setStatus('library-status', readable(error), true); }
+    return;
+  }
   if (mod && libraryState.has(mod.id)) return;
   if (mod) libraryState.set(mod.id, action);
-  if (action === 'download') label('library-status', tr('downloading') + ' · ' + mod.name);
+  if (action === 'download') setStatus('library-status', tr('downloading') + ' · ' + mod.name);
   updateLibrary();
   try {
     const error = await api.libraryAction(action, mod?.id);
     if (error) throw new Error(error);
     if (action === 'unsubscribe') {
       pickedMods.delete(mod.id);
-      localStorage.setItem('fdzl-launch-mods', JSON.stringify([...pickedMods]));
-      showPickedCount();
+      savePickedMods();
     }
-    if (action === 'download') label('library-status', tr('updateDone') + ' · ' + mod.name);
+    if (action === 'download') setStatus('library-status', tr('updateDone') + ' · ' + mod.name, true);
     if (action === 'download' || action === 'unsubscribe') await loadLibrary();
   } catch (error) {
-    label('library-status', readable(error));
+    setStatus('library-status', readable(error));
   } finally {
     if (mod) libraryState.delete(mod.id);
+    if (action === 'download') workshopProgress.delete(mod.id);
     updateLibrary();
   }
 }
@@ -862,8 +896,13 @@ $('reset').onclick = () => {
   saveFilters();
   resetScrollAndFilter();
 };
-$('mod-search').oninput = () => { $('library-scroll').scrollTop = 0; updateLibrary(); };
-$('mod-reset').onclick = () => { $('mod-search').value = ''; $('mod-search').oninput(); };
+$('mod-search').oninput = () => { $('library-scroll').scrollTop = 0; showPickedCount(); updateLibrary(); };
+$('mod-reset').onclick = () => {
+  $('mod-search').value = '';
+  pickedMods.clear();
+  savePickedMods();
+  $('mod-search').oninput();
+};
 $('settings').onclick = openSettings;
 $('updates').onclick = () => $('updates-dialog').showModal();
 $('open-releases').onclick = () => api.openReleases().catch(error => label('update-status', readable(error)));
@@ -897,28 +936,40 @@ for (const control of document.querySelectorAll('[data-open-local]')) control.on
   try { await api.openLocal(control.dataset.openLocal); }
   catch (error) { label('settings-status', readable(error)); }
 };
-async function workshopAll(action, control) {
+async function workshopAll(action, control, picked) {
+  const status = control.id.startsWith('mods-') ? 'library-status' : 'settings-status';
+  if (action === 'unsubscribe' && changingSubscriptions) return;
+  if (action === 'unsubscribe') changingSubscriptions = true;
   control.disabled = true;
+  showPickedCount();
   try {
-    const count = await api.workshopAll(action);
+    const accepted = await api.workshopAll(action, picked);
     if (action === 'unsubscribe') {
-      pickedMods.clear();
-      localStorage.removeItem('fdzl-launch-mods');
-      showPickedCount();
+      for (const id of accepted) pickedMods.delete(id);
+      savePickedMods();
+      updateLibrary();
     }
-    label('settings-status', tr('queued') + ' · ' + tr('modCount', fmt(count)));
+    setStatus(status, tr('queued') + ' · ' + tr('modCount', fmt(accepted.length)), true);
     if (tab === 'mods') setTimeout(loadLibrary, 1600);
   } catch (error) {
-    label('settings-status', readable(error));
+    setStatus(status, readable(error));
   } finally {
+    if (action === 'unsubscribe') changingSubscriptions = false;
     control.disabled = false;
+    showPickedCount();
   }
 }
 $('update-all-workshop').onclick = event => workshopAll('download', event.currentTarget);
-$('unsubscribe-all-workshop').onclick = event => {
+$('mods-update-all').onclick = $('update-all-workshop').onclick;
+function confirmUnsubscribe(event) {
   const control = event.currentTarget;
-  confirmAction(tr('unsubscribeAll'), tr('unsubscribeAllConfirm'), () => workshopAll('unsubscribe', control));
-};
+  const picked = control.id === 'mods-unsubscribe-picked' ? [...pickedMods] : undefined;
+  const key = picked ? 'unsubscribePicked' : 'unsubscribeAll';
+  confirmAction(tr(key), tr(key + 'Confirm'), () => workshopAll('unsubscribe', control, picked));
+}
+for (const id of ['unsubscribe-all-workshop', 'mods-unsubscribe-all', 'mods-unsubscribe-picked']) {
+  $(id).onclick = confirmUnsubscribe;
+}
 $('empty-settings').onclick = openSettings;
 $('refresh').onclick = refresh;
 $('mods-reload').onclick = loadLibrary;
@@ -968,17 +1019,55 @@ async function startJoin(picked, installFirst = false) {
     renderDetails();
     return;
   }
-  joining = true;
   $('server-dialog').close();
-  const log = key => label('launch-status', tr(key) + ' · ' + name);
+  return runLaunch({ name, id, password, picked, installFirst });
+}
+
+let previousLaunchLine;
+function logLaunch(message, name = '') {
+  const line = [message.replace(/[.…]+$/u, ''), name].filter(Boolean).join(' — ');
+  label('launch-status', line);
+  $('launch-status').title = line;
+  if (line === previousLaunchLine) return;
+  previousLaunchLine = line;
+  const time = document.createElement('time');
+  time.textContent = new Date().toLocaleTimeString(locale[language]);
+  const entry = document.createElement('li');
+  entry.append(time, line);
+  const history = $('launch-entries');
+  history.prepend(entry);
+  if (history.children.length > 80) history.lastElementChild.remove();
+  show('launch-log', true);
+}
+
+let launchTarget;
+api.onLaunchProgress(stage => logLaunch(tr(stage), launchTarget));
+async function runLaunch({ name, id, address, password, picked, installFirst = false, installOnly = false }) {
+  if (joining) return;
+  joining = true;
+  launchTarget = name;
+  showPickedCount();
+  const log = (key, ...values) => logLaunch(tr(key, ...values), name);
   try {
+    if (!installOnly) {
+      log('checkingGame');
+      await api.checkGameStopped();
+    }
+    if (installFirst && !id) {
+      log('findingServerMods');
+      id = await api.resolveDirect(address);
+    }
     if (installFirst) {
       const job = { cancelled: false };
       queuedJoin = job;
       show('cancel-join', true);
-      log('waitAutoJoin');
       await api.download(id);
-      while (!job.cancelled && (await api.mods(id)).some(mod => !mod.installed)) {
+      const deadline = Date.now() + 20 * 60_000;
+      while (!job.cancelled) {
+        const missing = (await api.mods(id)).filter(mod => !mod.installed).length;
+        if (!missing) break;
+        if (Date.now() > deadline) throw new Error(tr('workshopTimeout'));
+        log('waitingWorkshopCount', fmt(missing));
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
       if (job.cancelled) {
@@ -987,19 +1076,34 @@ async function startJoin(picked, installFirst = false) {
       }
       queuedJoin = null;
       show('cancel-join', false);
+      log('modsReady');
+      if (installOnly) return;
     }
     log('launching');
-    await api.join(id, password, picked);
-    played[id] = Date.now();
-    localStorage.setItem('fdzl-played', JSON.stringify(played));
-    updateServerList();
-    log('launched');
+    if (id) {
+      const launchedMods = await api.join(id, password, picked);
+      if (picked == null) {
+        pickedMods.clear();
+        for (const modId of launchedMods) pickedMods.add(modId);
+        savePickedMods();
+        if (tab === 'mods') loadLibrary();
+      }
+    } else await api.launch(address, picked);
+    const historyId = id || (address && address.ip + ':' + address.port);
+    if (historyId) {
+      played[historyId] = Date.now();
+      localStorage.setItem('fdzl-played', JSON.stringify(played));
+      updateServerList();
+    }
+    log('dayzStarted');
   } catch (error) {
-    label('launch-status', (queuedJoin?.cancelled ? tr('cancelledLaunch') : readable(error)) + ' · ' + name);
+    logLaunch(queuedJoin?.cancelled ? tr('cancelledLaunch') : readable(error), name);
   } finally {
     queuedJoin = null;
     show('cancel-join', false);
     joining = false;
+    launchTarget = undefined;
+    showPickedCount();
     if (selected) renderDetails();
   }
 }
@@ -1008,25 +1112,7 @@ $('cancel-join').onclick = () => {
   show('cancel-join', false);
 };
 
-async function launchPicked(address, status, control) {
-  if (joining) return;
-  joining = true;
-  control.disabled = true;
-  label(status, tr('launching'));
-  try {
-    await api.launch(address, [...pickedMods]);
-    if (address && $('direct-dialog').open) $('direct-dialog').close();
-    label('launch-status', tr('launched'));
-  } catch (error) {
-    label(status, readable(error));
-  } finally {
-    joining = false;
-    control.disabled = false;
-    showPickedCount();
-    if (selected) renderDetails();
-  }
-}
-$('launch-picked').onclick = () => launchPicked(null, 'launch-status', $('launch-picked'));
+$('launch-picked').onclick = () => runLaunch({ picked: [...pickedMods] });
 $('direct-open').onclick = () => {
   label('direct-status', '');
   $('direct-password').value = '';
@@ -1034,8 +1120,18 @@ $('direct-open').onclick = () => {
 };
 $('direct-form').onsubmit = event => {
   event.preventDefault();
-  launchPicked({ ip: $('direct-ip').value.trim(), port: $('direct-port').valueAsNumber,
-    password: $('direct-password').value }, 'direct-status', event.submitter);
+  if (joining) return;
+  const action = event.submitter?.value || 'required';
+  const address = { ip: $('direct-ip').value.trim(), port: $('direct-port').valueAsNumber,
+    password: $('direct-password').value };
+  if (!/^(?:\d{1,3}\.){3}\d{1,3}$/u.test(address.ip) ||
+      address.ip.split('.').some(part => Number(part) > 255 || String(Number(part)) !== part)) {
+    label('direct-status', tr('invalidAddress'));
+    return;
+  }
+  $('direct-dialog').close();
+  runLaunch({ name: address.ip + ':' + address.port, address, password: address.password,
+    installFirst: action !== 'picked', installOnly: action === 'install', picked: action === 'picked' ? [...pickedMods] : null });
 };
 $('direct-dialog').addEventListener('close', () => { $('direct-password').value = ''; });
 $('settings-form').onsubmit = async event => {

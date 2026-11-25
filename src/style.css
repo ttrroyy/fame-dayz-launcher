@@ -12,6 +12,7 @@
   background: var(--base);
 }
 * { box-sizing: border-box; }
+::selection { background: #e0e0e4; color: #141416; }
 [hidden] { display: none !important; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
 button, input, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--edge); border-radius: 5px; }
@@ -26,6 +27,17 @@ select {
     linear-gradient(-45deg, transparent 44%, #c5c5ca 46% 55%, transparent 57%);
   background-position: right 13px center, right 8px center; background-repeat: no-repeat;
   background-size: 6px 6px, 6px 6px;
+}
+@supports (appearance: base-select) {
+  select, select::picker(select) { appearance: base-select; }
+  select { background-image: none; padding-right: 8px; }
+  select::picker-icon { color: #c5c5ca; }
+  select::picker(select) {
+    max-height: 260px; padding: 3px; border: 1px solid var(--edge); border-radius: 5px;
+    color: var(--ink); background: var(--panel); scrollbar-color: #65656f var(--panel);
+  }
+  select option { min-height: 26px; padding: 3px 6px; border-radius: 3px; }
+  select option:is(:checked, :hover, :focus-visible) { color: #141416; background: #e0e0e4; }
 }
 input[type="checkbox"] {
   appearance: none; display: inline-grid; place-items: center; padding: 0; width: 14px; height: 14px;
@@ -42,7 +54,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   height: 42px; flex: none; display: flex; justify-content: space-between; align-items: stretch;
   border-bottom: 1px solid var(--edge); background: #161619; -webkit-app-region: drag; position: relative; z-index: 3;
 }
-.brand { padding: 0 13px; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand { padding: 0 13px; display: flex; align-items: center; min-width: 0; }
 .brand span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-variant-numeric: tabular-nums; }
 .window-actions { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; flex: none; }
 .window-controls { display: flex; align-items: stretch; align-self: stretch; margin-left: 8px; border-left: 1px solid #2e2e32; }
@@ -114,11 +126,11 @@ table { border-collapse: separate; border-spacing: 0; width: 100%; table-layout:
 .col-star { width: 40px; }
 .col-played { width: 76px; }
 .col-map { width: 16%; }
-.col-players { width: 82px; }
+.col-players { width: 113px; }
 .col-mods { width: 61px; }
 .col-ping { width: 72px; }
 .col-actions { width: 102px; }
-.col-state { width: 16%; }
+.col-state { width: 21%; }
 .col-size { width: 13%; }
 .col-date { width: 16%; }
 .col-mod-actions { width: 116px; }
@@ -145,21 +157,41 @@ tbody tr:not(.spacer-row):hover { background: #222225; }
 .click-row:has(.row-name:focus-visible) { outline: 1px solid #777781; outline-offset: -1px; }
 .click-row .row-name:focus-visible { outline: 0; }
 .checkbox-cell, .library th:first-child { text-align: center; }
-.servers tbody td:nth-child(3), .servers tbody td:nth-child(4) { text-align: center; }
+.servers tbody td:nth-child(n+3):nth-child(-n+7) { text-align: center; }
 .checkbox-cell input { vertical-align: middle; }
 .row-name strong, .row-name small, .cell-ellipsis { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-name small { margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 400; }
 .muted { color: var(--muted); }
 .symbol { display: inline-flex; align-items: center; justify-content: center; min-width: 27px; border: 0; color: #b6b8c1; background: transparent; padding: 0 4px; }
 .symbol:hover, .symbol[aria-pressed="true"] { color: #f1f1f4; }
-.symbol.play { background: #28282e; border: 1px solid #3f3f47; border-radius: 4px; min-width: 29px; min-height: 25px; margin-left: 3px; color: #eff1f5; }
-td.row-actions { padding-inline: 3px; white-space: nowrap; }
+.symbol.play { color: #eff1f5; }
+td.row-actions { padding-inline: 3px; white-space: nowrap; text-align: center; }
+.row-actions .symbol { vertical-align: middle; }
+.library .click-row {
+  background-image: linear-gradient(#414148, #414148);
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: var(--mod-progress, 0%) 3px;
+  transition: background-size .25s ease;
+}
+.library .click-row:hover { background-color: #222225; }
+.mod-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty { text-align: center; padding: 55px 15px 20px; }
 .empty h2, .dialog-head h2 { font-size: 21px; margin-bottom: 5px; }
 .empty button { margin-top: 14px; }
 .list-footer { border-top: 1px solid var(--edge); padding: 8px 14px; display: flex; justify-content: space-between; gap: 12px; min-height: 34px; color: var(--muted); font-size: 12px; }
+#server-copy-status { margin-left: auto; }
+#server-copy-status:empty, #copy-status:empty { display: none; }
 .launch-bar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding: 8px 13px; border-top: 1px solid var(--edge); background: var(--rail); }
-#launch-status { margin-right: auto; color: var(--ink); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.launch-feedback { margin-right: auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#launch-status { color: var(--ink); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#launch-log { position: relative; flex-shrink: 0; }
+#launch-log summary { cursor: pointer; color: var(--muted); }
+#launch-entries { position: absolute; z-index: 2; bottom: 100%; left: 0; margin: 0 0 9px;
+  padding: 10px 14px; width: min(55vw, 475px); max-height: 245px; overflow: auto;
+  list-style: none; border: 1px solid var(--edge); border-radius: 5px; background: var(--rail); }
+#launch-entries li { padding: 4px 0; overflow-wrap: anywhere; }
+#launch-entries time { color: var(--muted); margin-right: 8px; }
 #picked-mod-count { color: var(--muted); white-space: nowrap; }
 dialog { color: var(--ink); background: var(--rail); border: 1px solid #414146; border-radius: 8px; padding: 23px; width: min(485px, 80vw); }
 dialog::backdrop { background: #050507a8; }
@@ -227,5 +259,5 @@ dialog form { display: grid; gap: 12px; }
   .col-played { width: 69px; }
   .col-mods { width: 54px; }
   .col-ping { width: 56px; }
-  .col-players { width: 65px; }
+  .col-players { width: 101px; }
 }

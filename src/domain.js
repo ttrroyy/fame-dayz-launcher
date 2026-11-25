@@ -34,6 +34,10 @@ function classify(tags) {
   };
 }
 
+function queueSize(tags) {
+  return Number(tags.match(/(?:^|,)\s*lqs(\d{1,6})(?=\s*(?:,|$))/iu)?.[1] || 0);
+}
+
 function mergeServer(servers, server) {
   const id = endpoint(server.ip, server.port);
   const previous = servers.get(id);
@@ -170,5 +174,5 @@ function launchArguments(server, modPaths, password, options = { splash: true })
 }
 
 module.exports = {
-  endpoint, formatVersion, classify, mergeServer, titleKey, referenceTargets, filterCatalog, catalogWithReference, decodeMods, launchArguments, launchParameters,
+  endpoint, formatVersion, classify, queueSize, mergeServer, titleKey, referenceTargets, filterCatalog, catalogWithReference, decodeMods, launchArguments, launchParameters,
 };
