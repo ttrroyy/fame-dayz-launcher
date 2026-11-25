@@ -380,7 +380,7 @@ function openMod(mod) {
   $('mod-dialog').showModal();
 }
 
-const ranges = new Map();
+const tableWindows = new Map();
 function paint(view, force) {
   if (view !== tab) return;
   const isServers = view === 'servers';
@@ -388,17 +388,31 @@ function paint(view, force) {
   const scroll = $(isServers ? 'server-scroll' : 'library-scroll');
   const body = $(isServers ? 'servers' : 'library');
   const first = Math.floor(scroll.scrollTop / rowHeight);
-  const start = Math.max(0, Math.min(data.length, (Math.floor(first / 4) - 2) * 4));
-  const end = Math.min(data.length, start + Math.ceil(scroll.clientHeight / rowHeight) + 18);
-  const range = start + ':' + end;
-  if (range === ranges.get(view) && !force) return;
-  ranges.set(view, range);
+  const batch = 12;
+  const start = Math.max(0, Math.min(data.length, (Math.floor(first / batch) - 1) * batch));
+  const end = Math.min(data.length, start + Math.ceil(scroll.clientHeight / rowHeight) + batch * 3);
+  const previous = tableWindows.get(view);
+  if (!force && previous?.data === data && previous.start === start && previous.end === end) return;
+  const makeRow = isServers ? serverRow : libraryRow;
+  if (!force && previous?.data === data && start < previous.end && end > previous.start) {
+    const { before, after } = previous;
+    // Keep rows still in view in place while the scroller is moving.
+    for (let index = previous.start; index < Math.min(start, previous.end); index++) before.nextSibling.remove();
+    for (let index = previous.end; index > Math.max(end, previous.start); index--) after.previousSibling.remove();
+    const firstRow = before.nextSibling;
+    for (let index = start; index < previous.start; index++) body.insertBefore(makeRow(data[index]), firstRow);
+    for (let index = Math.max(previous.end, start); index < end; index++) body.insertBefore(makeRow(data[index]), after);
+    before.firstElementChild.style.height = start * rowHeight + 'px';
+    after.firstElementChild.style.height = (data.length - end) * rowHeight + 'px';
+    tableWindows.set(view, { data, start, end, before, after });
+    if (isServers) scheduleVisibleDetails();
+    return;
+  }
   const active = document.activeElement;
   const activeRow = body.contains(active) && active.closest('tr[data-id]')?.dataset.id;
   const activeKey = active.dataset.key;
   const fragment = document.createDocumentFragment();
   function spacer(height) {
-    if (!height) return;
     const row = document.createElement('tr');
     row.className = 'spacer-row';
     row.setAttribute('aria-hidden', 'true');
@@ -407,18 +421,20 @@ function paint(view, force) {
     area.className = 'spacer';
     area.style.height = height + 'px';
     fragment.append(row);
+    return row;
   }
-  spacer(start * rowHeight);
+  const before = spacer(start * rowHeight);
   for (let index = start; index < end; index++) {
-    const row = isServers ? serverRow(data[index]) : libraryRow(data[index]);
+    const row = makeRow(data[index]);
     if (activeRow === data[index].id && activeKey) {
       const replacement = row.querySelector('[data-key="' + activeKey + '"]');
       if (replacement) requestAnimationFrame(() => replacement.focus({ preventScroll: true }));
     }
     fragment.append(row);
   }
-  spacer((data.length - end) * rowHeight);
+  const after = spacer((data.length - end) * rowHeight);
   body.replaceChildren(fragment);
+  tableWindows.set(view, { data, start, end, before, after });
   if (isServers) scheduleVisibleDetails();
 }
 

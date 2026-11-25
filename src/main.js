@@ -148,6 +148,23 @@ async function localModState(mod) {
   return { ...mod, directory: ready ? folder : '', updated: ready ? info.mtimeMs : 0 };
 }
 
+async function localWorkshopLibrary(root) {
+  const manifest = await readFile(path.resolve(root, '..', '..', 'appworkshop_221100.acf'), 'utf8').catch(() => '');
+  const installed = manifest.match(/"WorkshopItemsInstalled"\s*\{([\s\S]*?)\n\s*\}\s*"WorkshopItemDetails"/u)?.[1] || '';
+  const entries = new Map([...installed.matchAll(/"(\d+)"\s*\{([^{}]*)\}/gu)]
+    .map(([, id, data]) => [id, {
+      bytes: Number(data.match(/"size"\s*"([0-9]+)"/u)?.[1] || 0),
+      updated: Number(data.match(/"timeupdated"\s*"([0-9]+)"/u)?.[1] || 0) * 1000,
+    }]));
+  const folders = await readdir(root, { withFileTypes: true }).catch(() => []);
+  return Promise.all(folders.filter(entry => entry.isDirectory() && /^[1-9]\d{0,19}$/u.test(entry.name))
+    .map(async entry => {
+      const state = await localModState({ id: entry.name });
+      const metadata = entries.get(entry.name);
+      return { ...state, bytes: metadata?.bytes || 0, updated: metadata?.updated || state.updated };
+    }));
+}
+
 async function installedStates(mods) {
   let client;
   try { client = getSteam(); } catch {}
@@ -363,11 +380,7 @@ app.whenReady().then(async () => {
   handle('library', async () => {
     let client;
     try { client = getSteam(); } catch (error) { if (!localWorkshopRoot()) throw error; }
-    const states = client ? client.subscriptions().map(id => client.modState({ id })) : await Promise.all(
-      (await readdir(localWorkshopRoot(), { withFileTypes: true }).catch(() => []))
-        .filter(entry => entry.isDirectory() && /^[1-9]\d{0,19}$/u.test(entry.name))
-        .map(entry => localModState({ id: entry.name })),
-    );
+    const states = client ? client.subscriptions().map(id => client.modState({ id })) : await localWorkshopLibrary(localWorkshopRoot());
     return Promise.all(states.map(async state => {
       let name;
       if (state.directory) {
