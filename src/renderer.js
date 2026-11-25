@@ -1113,11 +1113,7 @@ $('cancel-join').onclick = () => {
 };
 
 $('launch-picked').onclick = () => runLaunch({ picked: [...pickedMods] });
-$('direct-open').onclick = () => {
-  label('direct-status', '');
-  $('direct-password').value = '';
-  $('direct-dialog').showModal();
-};
+$('direct-open').onclick = () => $('direct-dialog').showModal();
 $('direct-form').onsubmit = event => {
   event.preventDefault();
   if (joining) return;
@@ -1133,7 +1129,10 @@ $('direct-form').onsubmit = event => {
   runLaunch({ name: address.ip + ':' + address.port, address, password: address.password,
     installFirst: action !== 'picked', installOnly: action === 'install', picked: action === 'picked' ? [...pickedMods] : null });
 };
-$('direct-dialog').addEventListener('close', () => { $('direct-password').value = ''; });
+$('direct-dialog').addEventListener('close', () => {
+  $('direct-form').reset();
+  label('direct-status', '');
+});
 $('settings-form').onsubmit = async event => {
   event.preventDefault();
   const control = event.submitter;
