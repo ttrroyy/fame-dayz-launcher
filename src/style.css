@@ -169,6 +169,10 @@ tbody tr:not(.spacer-row):hover { background: #222225; }
 .servers tbody td:nth-child(n+3):nth-child(-n+7) { text-align: center; }
 .checkbox-cell input { vertical-align: middle; }
 .row-name strong, .row-name small, .cell-ellipsis { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.server-map { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.server-map .cell-ellipsis { min-width: 0; }
+.server-map .cell-ellipsis:empty { display: none; }
+.server-map-time { flex: none; white-space: nowrap; }
 .row-name small { margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 400; }
 .muted { color: var(--muted); }
 .symbol { display: inline-flex; align-items: center; justify-content: center; min-width: 27px; border: 0; color: #b6b8c1; background: transparent; padding: 0 4px; }

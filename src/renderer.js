@@ -328,9 +328,19 @@ function serverRow(server) {
   row.insertCell().append(name);
   cell(row, played[server.id] ? dateFormat.format(played[server.id]) : '—', 'muted');
   const map = document.createElement('span');
-  map.className = 'cell-ellipsis';
-  map.textContent = [mapName(server.map), server.time].filter(Boolean).join(' · ') || '—';
-  map.title = map.textContent;
+  map.className = 'server-map';
+  const nameOnMap = mapName(server.map);
+  const mapLabel = document.createElement('span');
+  mapLabel.className = 'cell-ellipsis';
+  mapLabel.textContent = nameOnMap || (server.time ? '' : '—');
+  map.append(mapLabel);
+  if (server.time) {
+    const time = document.createElement('span');
+    time.className = 'server-map-time';
+    time.textContent = (nameOnMap ? '· ' : '') + server.time;
+    map.append(time);
+  }
+  map.title = [nameOnMap, server.time].filter(Boolean).join(' · ');
   row.insertCell().append(map);
   cell(row, population(server), 'numeric');
   const count = modCount(server);
