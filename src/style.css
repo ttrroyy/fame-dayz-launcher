@@ -158,7 +158,7 @@ td.row-actions { padding-inline: 3px; white-space: nowrap; }
 .empty button { margin-top: 14px; }
 .list-footer { border-top: 1px solid var(--edge); padding: 8px 14px; display: flex; justify-content: space-between; gap: 12px; min-height: 34px; color: var(--muted); font-size: 12px; }
 .launch-bar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding: 8px 13px; border-top: 1px solid var(--edge); background: var(--rail); }
-#launch-status { margin-right: auto; color: var(--muted); }
+#launch-status { margin-right: auto; color: var(--ink); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #picked-mod-count { color: var(--muted); white-space: nowrap; }
 dialog { color: var(--ink); background: var(--rail); border: 1px solid #414146; border-radius: 8px; padding: 23px; width: min(485px, 80vw); }
 dialog::backdrop { background: #050507a8; }

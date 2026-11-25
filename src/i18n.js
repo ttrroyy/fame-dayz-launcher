@@ -96,6 +96,7 @@ const strings = {
   windowed: ['Оконный режим', 'Windowed mode', 'Віконний режим'],
   save: ['Сохранить', 'Save', 'Зберегти'],
   cancel: ['Отмена', 'Cancel', 'Скасувати'],
+  cancelledLaunch: ['Подключение отменено', 'Connection cancelled', 'Підключення скасовано'],
   unsubscribe: ['Отписаться', 'Unsubscribe', 'Відписатися'],
   unsubscribeConfirm: ['Отписаться от мода «{0}» в Steam Workshop?', 'Unsubscribe from “{0}” in Steam Workshop?', 'Відписатися від мода «{0}» у Steam Workshop?'],
   openFolder: ['Открыть папку мода', 'Open mod folder', 'Відкрити папку мода'],

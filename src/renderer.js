@@ -44,7 +44,7 @@ let libraryError;
 let pendingMods = false;
 let checkingMods = false;
 let joining = false;
-let autoJoin = false;
+let queuedJoin;
 let requestingMods = false;
 let scrolling = false;
 let scrollIdle;
@@ -573,8 +573,8 @@ function renderDetails() {
   show('download', pendingMods);
   $('download').disabled = requestingMods || Boolean(selectedMods?.some(mod => mod.updating));
   $('join-required').textContent = tr(pendingMods ? 'installAndJoin' : 'join');
-  $('join-required').disabled = !selectedMods || joining || autoJoin || requestingMods;
-  $('join').disabled = joining || autoJoin || requestingMods;
+  $('join-required').disabled = !selectedMods || joining || requestingMods;
+  $('join').disabled = joining || requestingMods;
 }
 
 function openServer(server) {
@@ -583,7 +583,6 @@ function openServer(server) {
   modError = null;
   joinState = null;
   pendingMods = false;
-  autoJoin = false;
   requestingMods = false;
   revision++;
   $('password').value = '';
@@ -608,15 +607,10 @@ async function loadMods() {
     modSummaries.set(selected.id, { count: result.length, names: result.slice(0, 6).map(mod => mod.name) });
     updateServerList();
     renderDetails();
-    if (autoJoin && !pendingMods && !joining) {
-      autoJoin = false;
-      startJoin(null);
-    }
   } catch (error) {
     if (epoch !== revision) return;
     modError = error;
     pendingMods = false;
-    autoJoin = false;
     renderDetails();
   } finally {
     checkingMods = false;
@@ -934,29 +928,19 @@ $('server-dialog').addEventListener('close', () => {
   revision++;
   selected = null;
   pendingMods = false;
-  autoJoin = false;
   requestingMods = false;
   $('password').value = '';
 });
-async function requestInstall(andJoin) {
+async function requestInstall() {
   if (!selected || requestingMods) return;
   const epoch = revision;
-  if (andJoin && selected.password && !$('password').value) {
-    $('password').focus();
-    joinState = { key: 'enterPassword' };
-    renderDetails();
-    return;
-  }
   requestingMods = true;
-  autoJoin = andJoin;
-  if (andJoin) joinState = { key: 'waitAutoJoin' };
   renderDetails();
   try {
     await api.download(selected.id);
     if (epoch === revision) label('mod-status', tr('queued'));
   } catch (error) {
     if (epoch === revision) {
-      autoJoin = false;
       joinState = { error };
       renderDetails();
     }
@@ -968,35 +952,63 @@ async function requestInstall(andJoin) {
     }
   }
 }
-$('download').onclick = () => requestInstall(false);
-$('join-required').onclick = () => pendingMods ? requestInstall(true) : startJoin(null);
+$('download').onclick = requestInstall;
+$('join-required').onclick = () => startJoin(null, pendingMods);
 $('join').onclick = () => startJoin([...pickedMods]);
 
-async function startJoin(picked) {
+async function startJoin(picked, installFirst = false) {
   if (!selected || joining) return;
-  const { id } = selected;
-  const epoch = revision;
+  const { id, name, password: locked } = selected;
+  const password = $('password').value;
+  if (locked && !password) {
+    $('password').focus();
+    joinState = { key: 'enterPassword' };
+    renderDetails();
+    return;
+  }
   joining = true;
-  joinState = { key: 'launching' };
-  renderDetails();
+  $('server-dialog').close();
+  const log = key => label('launch-status', tr(key) + ' · ' + name);
   try {
-    await api.join(id, $('password').value, picked);
+    if (installFirst) {
+      const job = { cancelled: false };
+      queuedJoin = job;
+      show('cancel-join', true);
+      log('waitAutoJoin');
+      await api.download(id);
+      while (!job.cancelled && (await api.mods(id)).some(mod => !mod.installed)) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+      if (job.cancelled) {
+        log('cancelledLaunch');
+        return;
+      }
+      queuedJoin = null;
+      show('cancel-join', false);
+    }
+    log('launching');
+    await api.join(id, password, picked);
     played[id] = Date.now();
     localStorage.setItem('fdzl-played', JSON.stringify(played));
     updateServerList();
-    if (epoch === revision) {
-      $('password').value = '';
-      joinState = { key: 'launched' };
-    }
+    log('launched');
   } catch (error) {
-    if (epoch === revision) joinState = { error };
+    label('launch-status', (queuedJoin?.cancelled ? tr('cancelledLaunch') : readable(error)) + ' · ' + name);
   } finally {
+    queuedJoin = null;
+    show('cancel-join', false);
     joining = false;
     if (selected) renderDetails();
   }
 }
+$('cancel-join').onclick = () => {
+  if (queuedJoin) queuedJoin.cancelled = true;
+  show('cancel-join', false);
+};
 
 async function launchPicked(address, status, control) {
+  if (joining) return;
+  joining = true;
   control.disabled = true;
   label(status, tr('launching'));
   try {
@@ -1006,8 +1018,10 @@ async function launchPicked(address, status, control) {
   } catch (error) {
     label(status, readable(error));
   } finally {
+    joining = false;
     control.disabled = false;
     showPickedCount();
+    if (selected) renderDetails();
   }
 }
 $('launch-picked').onclick = () => launchPicked(null, 'launch-status', $('launch-picked'));
