@@ -34,7 +34,8 @@
     </div>
   </header>
   <nav class="tabs" aria-label="FDZL">
-    <button data-tab="servers" aria-pressed="true" data-text="servers"></button>
+    <button data-tab="servers" aria-pressed="true" data-text="communityServers"></button>
+    <button data-tab="official" aria-pressed="false" data-text="officialServers"></button>
     <button data-tab="mods" aria-pressed="false" data-text="mods"></button>
   </nav>
   <main class="workspace">
@@ -42,10 +43,6 @@
       <aside class="filters">
         <h1 data-text="filters"></h1>
         <input id="search" type="search" autocomplete="off" data-placeholder="serverSearch" data-title="serverSearch">
-        <label><span data-text="type"></span><select id="scope">
-          <option value="all" data-text="all"></option><option value="official" data-text="official"></option>
-          <option value="community" data-text="community"></option>
-        </select></label>
         <label><span data-text="country"></span><select id="country"></select></label>
         <label><span data-text="map"></span><select id="map"></select></label>
         <label><span data-text="version"></span><select id="version"></select></label>
@@ -191,8 +188,10 @@
       </div>
       <div class="setting-block">
         <label for="profile" data-text="profile"></label>
-        <input id="profile" type="text" maxlength="128" autocomplete="off" placeholder=":crossed_swords:">
-        <div id="profile-preview" class="profile-preview" hidden></div>
+        <div class="profile-field">
+          <input id="profile" type="text" maxlength="128" autocomplete="off" placeholder="Survivor">
+          <div id="profile-preview" class="profile-preview" aria-hidden="true" hidden></div>
+        </div>
         <div class="checks setting-options">
           <label><input id="no-splash" type="checkbox"><span data-text="noSplash"></span></label>
           <label><input id="no-benchmark" type="checkbox"><span data-text="noBenchmark"></span></label>

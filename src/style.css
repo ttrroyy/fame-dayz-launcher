@@ -174,8 +174,13 @@ dialog form { display: grid; gap: 12px; }
 .setting-options { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
 .path-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .path-picker input { min-width: 0; }
-.profile-preview { min-height: 25px; color: var(--muted); display: flex; align-items: center; white-space: pre; overflow: hidden; }
-.profile-preview img { width: 18px; height: 18px; }
+.profile-field { position: relative; }
+.profile-field input { width: 100%; padding: 0 8px; font: 13px/29px "Bahnschrift", "Segoe UI Emoji", "Segoe UI", sans-serif; }
+.profile-field input.emoji-inline { color: transparent; caret-color: var(--ink); }
+.profile-preview { position: absolute; inset: 1px; padding: 0 8px; overflow: hidden; white-space: pre;
+  font: 13px/29px "Bahnschrift", "Segoe UI Emoji", "Segoe UI", sans-serif; pointer-events: none; }
+.profile-glyph { position: relative; color: transparent; }
+.profile-glyph img { position: absolute; left: 50%; top: 50%; width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .threads-row input { width: 65px; }
 .setting-actions { grid-template-columns: 1fr 1fr; }

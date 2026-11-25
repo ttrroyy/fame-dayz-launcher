@@ -54,8 +54,10 @@ function pingServer(target) {
   return new Promise(resolve => {
     const socket = createSocket('udp4');
     let completed = false;
-    let challenged = false;
+    let challenge;
+    let challenges = 0;
     let sent;
+    const samples = [];
     function finish(result) {
       if (completed) return;
       completed = true;
@@ -67,18 +69,30 @@ function pingServer(target) {
       sent = performance.now();
       socket.send(payload, error => { if (error) finish(null); });
     }
-    const timer = setTimeout(() => finish(null), 3000);
+    const result = () => {
+      if (!samples.length) return null;
+      const timings = samples.map(row => row.ping).sort((a, b) => a - b);
+      const middle = Math.floor(timings.length / 2);
+      return { ...samples.at(-1), ping: timings.length === 2 ? Math.round((timings[0] + timings[1]) / 2) : timings[middle], pingSource: 'udp' };
+    };
+    const timer = setTimeout(() => finish(result()), 1600);
     socket.on('error', () => finish(null));
     socket.on('message', packet => {
       try {
-        if (!challenged && packet.length === 9 && packet.readInt32LE() === -1 && packet[4] === 0x41) {
-          challenged = true;
-          send(Buffer.concat([request, packet.subarray(5)]));
+        if (packet.length === 9 && packet.readInt32LE() === -1 && packet[4] === 0x41) {
+          const token = packet.subarray(5);
+          if (++challenges > 4 || challenge?.equals(token)) return;
+          challenge = token;
+          send(Buffer.concat([request, challenge]));
           return;
         }
         const timing = Math.max(1, Math.round(performance.now() - sent));
-        finish(decodeInfo(packet, target, timing));
-      } catch { finish(null); }
+        const row = decodeInfo(packet, target, timing);
+        if (!row) return;
+        samples.push(row);
+        if (samples.length === 3) finish(result());
+        else send(challenge ? Buffer.concat([request, challenge]) : request);
+      } catch { finish(result()); }
     });
     socket.connect(target.queryPort, target.ip, () => { if (!completed) send(request); });
   });

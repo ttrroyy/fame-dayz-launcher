@@ -47,11 +47,13 @@ function getServer(id) {
 function verifyServer(server) {
   if (!verification.has(server.id)) {
     const task = (async () => {
+      const direct = await pingServer(server);
+      if (direct && direct.official === server.official && filterCatalog([direct]).length) return direct;
       if (steam) {
         const reply = await steam.ping(server, false);
         if (reply) return reply;
       }
-      return pingServer(server);
+      return direct;
     })().then(latest => {
       if (!latest || !catalog.has(server.id)) throw new Error('Сервер не ответил на запрос.');
       if (!filterCatalog([latest]).length || server.official !== latest.official) {
@@ -243,7 +245,9 @@ app.whenReady().then(async () => {
       if (typeof entry?.server?.id === 'string' && Array.isArray(entry.mods)) remembered.set(entry.server.id, entry);
     }
   }
-  launchOptions = { splash: true, threads: 8, ...saved?.launchOptions };
+  const savedProfile = saved?.launchOptions?.profile;
+  launchOptions = { splash: true, threads: 8, ...saved?.launchOptions,
+    profile: typeof savedProfile === 'string' && savedProfile.trim() || 'Survivor' };
   directory = await validInstall(saved?.directory) ? saved.directory : await findDayz();
   window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 730, minHeight: 460,
@@ -289,7 +293,8 @@ app.whenReady().then(async () => {
     if (normalized !== directory && (refresh || steam)) {
       throw new Error('Перезапустите FDZL, чтобы сменить папку после подключения к Steam.');
     }
-    const profile = typeof options?.profile === 'string' ? Array.from(options.profile.trim()).slice(0, 32).join('') : '';
+    const nickname = typeof options?.profile === 'string' ? options.profile.trim() : '';
+    const profile = [...new Intl.Segmenter().segment(nickname)].slice(0, 32).map(part => part.segment).join('') || 'Survivor';
     if (/["\r\n\0]/u.test(profile)) throw new Error('Имя игрока содержит недопустимый символ.');
     const parameters = typeof options?.parameters === 'string' ? options.parameters.trim().slice(0, 1500) : '';
     const additionalMods = typeof options?.additionalMods === 'string' ? options.additionalMods.trim().slice(0, 2500) : '';

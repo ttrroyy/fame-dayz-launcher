@@ -16,9 +16,10 @@ let numberFormat;
 let dateFormat;
 let collator;
 let regionNames;
-let countryFilter = 'RU';
+let countryFilter;
 let rows = [];
 let visibleRows = [];
+let pendingPingRows = [];
 let library = [];
 let visibleMods = [];
 let sort = 'players';
@@ -45,16 +46,40 @@ let checkingMods = false;
 let joining = false;
 let autoJoin = false;
 let requestingMods = false;
-let serverPicked = new Set();
-let skippedServerMods = new Set();
 let scrolling = false;
 let scrollIdle;
 let queuedRows;
 const pickedMods = new Set(storage('fdzl-launch-mods', []));
 const favorites = new Set(storage('fdzl-favorites', []));
 const played = storage('fdzl-played', {});
-const filterIds = ['scope', 'country', 'map', 'version', 'ping', 'camera', 'mod-filter'];
+const filterIds = ['country', 'map', 'version', 'ping', 'camera', 'mod-filter'];
 const checkIds = ['favorites', 'played', 'live', 'unlocked', 'not-full'];
+const serverFilters = storage('fdzl-server-filters', {}) || {};
+const dynamicFilters = new Set(['country', 'map', 'version']);
+
+function saveFilters() {
+  if (tab === 'mods') return;
+  const values = serverFilters[tab] ||= {};
+  for (const id of filterIds) if (!dynamicFilters.has(id)) values[id] = $(id).value;
+  for (const id of checkIds) values[id] = $(id).checked;
+  values.search = $('search').value;
+  values.sort = sort;
+  values.descending = descending;
+  localStorage.setItem('fdzl-server-filters', JSON.stringify(serverFilters));
+}
+
+function restoreFilters() {
+  const values = serverFilters[tab] ||= {};
+  countryFilter = values.country ?? (tab === 'official' ? '' : 'RU');
+  for (const id of filterIds) if (!dynamicFilters.has(id)) $(id).value = values[id] || '';
+  for (const id of checkIds) $(id).checked = values[id] === true;
+  $('search').value = values.search || '';
+  sort = document.querySelector('[data-sort="' + CSS.escape(values.sort || '') + '"]') ? values.sort : 'players';
+  descending = values.descending ?? true;
+  for (const column of document.querySelectorAll('th[aria-sort]')) column.removeAttribute('aria-sort');
+  document.querySelector('[data-sort="' + sort + '"]').parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
+  if (collator) updateOptions();
+}
 
 function storage(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -118,7 +143,7 @@ function setLanguage(next) {
 function updateOptions() {
   for (const id of ['country', 'map', 'version']) {
     const control = $(id);
-    const selectedValue = id === 'country' ? countryFilter : control.value;
+    const selectedValue = id === 'country' ? countryFilter : serverFilters[tab]?.[id] || '';
     const values = [...new Set(rows.map(row => row[id]).filter(Boolean))];
     if (id === 'country' && !values.includes('RU')) values.push('RU');
     const display = value => id === 'country' ? regionNames.of(value) : id === 'map' ? mapName(value) : value;
@@ -128,10 +153,10 @@ function updateOptions() {
           control.options[index + 1].label !== display(value))) {
       control.replaceChildren(new Option(tr(id === 'country' ? 'allCountries' : 'any'), ''),
         ...values.map(value => new Option(display(value), value)));
-      control.value = values.includes(selectedValue) ? selectedValue : '';
     } else {
       control.options[0].textContent = tr(id === 'country' ? 'allCountries' : 'any');
     }
+    control.value = values.includes(selectedValue) ? selectedValue : '';
   }
 }
 
@@ -157,22 +182,26 @@ function setRows(next, defer = false) {
 
 function updateServerList(anchor, remainder = 0) {
   const query = $('search').value.toLowerCase().trim();
-  const scope = $('scope').value;
   const map = $('map').value;
   const version = $('version').value;
   const maxPing = Number($('ping').value);
   const camera = $('camera').value;
   const mods = $('mod-filter').value;
   const [saved, recent, populated, unlocked, notFull] = checkIds.map(id => $(id).checked);
+  pendingPingRows = [];
   visibleRows = rows.filter(row => {
-    if (scope === 'official' && !row.official || scope === 'community' && row.official) return false;
+    if (tab !== 'mods' && Boolean(row.official) !== (tab === 'official')) return false;
     if (countryFilter && row.country !== countryFilter && !(row.offline && (saved || recent || query))) return false;
     if (saved && !favorites.has(row.id) || recent && !played[row.id]) return false;
-    if (map && row.map !== map || version && row.version !== version ||
-        maxPing && (!Number.isFinite(row.ping) || row.ping > maxPing)) return false;
+    if (map && row.map !== map || version && row.version !== version) return false;
     if (populated && !row.players || unlocked && row.password || notFull && row.players >= row.slots) return false;
     if (mods && (mods === 'modded') !== row.modded || camera && (camera === '1') !== row.firstPerson) return false;
-    return !query || [row.name, row.map, mapName(row.map), row.id].some(value => value.toLowerCase().includes(query));
+    if (query && ![row.name, row.map, mapName(row.map), row.id].some(value => value.toLowerCase().includes(query))) return false;
+    if (maxPing && (!Number.isFinite(row.ping) || row.ping > maxPing)) {
+      if (row.pingSource !== 'udp' && !row.offline) pendingPingRows.push(row);
+      return false;
+    }
+    return true;
   });
   const score = (row, key) => {
     if (key === 'favorite') return Number(favorites.has(row.id));
@@ -299,7 +328,7 @@ function serverRow(server) {
   cell(row, count === null ? '—' : fmt(count), 'numeric muted').title =
     count === null ? tr('modCountUnknown') : tr('modCount', fmt(count));
   const pingCell = cell(row, ping(server), 'numeric');
-  if (!Number.isFinite(server.ping)) pingCell.title = tr('pendingPing');
+  pingCell.title = tr(!Number.isFinite(server.ping) ? 'pendingPing' : server.pingSource === 'udp' ? 'directPing' : 'steamPing');
   const actions = row.insertCell();
   actions.className = 'row-actions';
   const reload = iconButton('refresh', tr('refresh'), () => refreshOne(server, reload));
@@ -382,7 +411,7 @@ function openMod(mod) {
 
 const tableWindows = new Map();
 function paint(view, force) {
-  if (view !== tab) return;
+  if (view === 'servers' ? tab === 'mods' : tab !== 'mods') return;
   const isServers = view === 'servers';
   const data = isServers ? visibleRows : visibleMods;
   const scroll = $(isServers ? 'server-scroll' : 'library-scroll');
@@ -439,16 +468,21 @@ function paint(view, force) {
 }
 
 function scheduleVisibleDetails() {
-  if (summaryTimer || tab !== 'servers' || summaryBusy || scrolling) return;
+  if (summaryTimer || tab === 'mods' || summaryBusy || scrolling) return;
   summaryTimer = setTimeout(async () => {
     summaryTimer = null;
-    if (tab !== 'servers' || summaryBusy || scrolling) return;
+    if (tab === 'mods' || summaryBusy || scrolling) return;
     const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
     const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
     const visible = visibleRows.slice(offset, offset + limit);
     const capacity = options.threads || 8;
-    const pingIds = visible.filter(row => !row.offline && !Number.isFinite(row.ping) &&
-        (checkedPings.get(row.id) || 0) <= Date.now()).slice(0, capacity).map(row => row.id);
+    const nextPing = row => !row.offline && row.pingSource !== 'udp' &&
+      (checkedPings.get(row.id) || 0) <= Date.now();
+    const pingIds = visible.filter(nextPing).slice(0, capacity).map(row => row.id);
+    for (const row of pendingPingRows) {
+      if (pingIds.length >= capacity || checkedPings.size >= 96) break;
+      if (nextPing(row)) pingIds.push(row.id);
+    }
     const modIds = visible.filter(row => !row.offline && !row.provisional && modCount(row) === null && !checkedSummaries.has(row.id))
       .slice(0, Math.max(0, Math.min(4, capacity - pingIds.length))).map(row => row.id);
     if (!pingIds.length && !modIds.length) return;
@@ -531,16 +565,7 @@ function renderDetails() {
         .catch(error => label('mod-status', readable(error))), 'mod-link');
       const state = document.createElement('span');
       state.textContent = modState(mod);
-      const choice = checkbox(serverPicked.has(mod.id), !mod.installed, tr('chooseMod') + ' · ' + mod.name, checked => {
-        if (checked) {
-          serverPicked.add(mod.id);
-          skippedServerMods.delete(mod.id);
-        } else {
-          serverPicked.delete(mod.id);
-          skippedServerMods.add(mod.id);
-        }
-      });
-      row.append(choice, name, state);
+      row.append(name, state);
       return row;
     }));
   }
@@ -560,8 +585,6 @@ function openServer(server) {
   pendingMods = false;
   autoJoin = false;
   requestingMods = false;
-  serverPicked = new Set(pickedMods);
-  skippedServerMods = new Set();
   revision++;
   $('password').value = '';
   $('server-mod-list').open = false;
@@ -582,7 +605,6 @@ async function loadMods() {
     selectedMods = result;
     modError = null;
     pendingMods = result.some(mod => !mod.installed);
-    for (const mod of result) if (mod.installed && !skippedServerMods.has(mod.id)) serverPicked.add(mod.id);
     modSummaries.set(selected.id, { count: result.length, names: result.slice(0, 6).map(mod => mod.name) });
     updateServerList();
     renderDetails();
@@ -710,10 +732,12 @@ function settingsChanged() {
   $('settings-save').disabled = settingsBaseline === JSON.stringify(settingsValues()) || !$('settings-form').checkValidity();
 }
 
+const nicknameSegments = new Intl.Segmenter();
+
 function profilePreview() {
   const field = $('profile');
   const preview = $('profile-preview');
-  const graphemes = [...new Intl.Segmenter().segment(field.value)].map(item => item.segment);
+  const graphemes = [...nicknameSegments.segment(field.value)].map(item => item.segment);
   let hasEmoji = false;
   preview.replaceChildren(...graphemes.map(part => {
     if (!/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(part)) return part;
@@ -723,18 +747,25 @@ function profilePreview() {
     const icon = document.createElement('img');
     icon.alt = part;
     icon.src = '../node_modules/@twemoji/svg/' + code + '.svg';
-    icon.addEventListener('error', () => icon.replaceWith(part), { once: true });
-    return icon;
+    const glyph = document.createElement('span');
+    glyph.className = 'profile-glyph';
+    glyph.append(part, icon);
+    icon.addEventListener('error', () => glyph.replaceWith(part), { once: true });
+    return glyph;
   }));
+  field.classList.toggle('emoji-inline', hasEmoji);
   show('profile-preview', hasEmoji);
+  preview.scrollLeft = field.scrollLeft;
 }
 
 function expandEmoji(event) {
   if (event.isComposing) return;
   const field = $('profile');
   const cursor = field.selectionStart;
-  const replace = value => value.replace(/:([+\w-]+):/gu,
-    (original, name) => Object.hasOwn(emojiShortcodes, name) ? emojiShortcodes[name] : original);
+  const replace = value => value.replace(/:([+\w-]+):/gu, (original, name) => {
+    const key = name.toLowerCase();
+    return Object.hasOwn(emojiShortcodes, key) ? emojiShortcodes[key] : original;
+  });
   const updated = replace(field.value);
   if (updated !== field.value) {
     const nextCursor = replace(field.value.slice(0, cursor)).length;
@@ -746,7 +777,7 @@ function expandEmoji(event) {
 
 function openSettings() {
   $('dayz-directory').value = directory || '';
-  $('profile').value = options.profile || '';
+  $('profile').value = options.profile || 'Survivor';
   $('no-splash').checked = options.splash ?? true;
   $('no-pause').checked = Boolean(options.pause);
   $('windowed').checked = Boolean(options.windowed);
@@ -805,12 +836,13 @@ document.addEventListener('keydown', event => {
 });
 for (const control of document.querySelectorAll('[data-lang]')) control.onclick = () => setLanguage(control.dataset.lang);
 for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => {
+  saveFilters();
   tab = control.dataset.tab;
   for (const peer of document.querySelectorAll('[data-tab]')) peer.setAttribute('aria-pressed', String(peer === control));
-  show('server-page', tab === 'servers');
+  show('server-page', tab !== 'mods');
   show('mods-page', tab === 'mods');
   if (tab === 'mods') loadLibrary();
-  else paint('servers', true);
+  else { restoreFilters(); resetScrollAndFilter(); }
 };
 for (const control of document.querySelectorAll('[data-sort]')) control.onclick = () => {
   const key = control.dataset.sort;
@@ -818,24 +850,20 @@ for (const control of document.querySelectorAll('[data-sort]')) control.onclick 
   sort = key;
   for (const column of document.querySelectorAll('th[aria-sort]')) column.removeAttribute('aria-sort');
   control.parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
+  saveFilters();
   resetScrollAndFilter();
 };
-for (const id of [...filterIds, ...checkIds]) $(id).onchange = resetScrollAndFilter;
-$('country').onchange = () => {
-  countryFilter = $('country').value;
+for (const id of [...filterIds, ...checkIds]) $(id).onchange = () => {
+  if (id === 'country') countryFilter = $('country').value;
+  if (dynamicFilters.has(id)) (serverFilters[tab] ||= {})[id] = $(id).value;
+  saveFilters();
   resetScrollAndFilter();
 };
-$('search').oninput = resetScrollAndFilter;
+$('search').oninput = () => { saveFilters(); resetScrollAndFilter(); };
 $('reset').onclick = () => {
-  for (const id of filterIds) $(id).selectedIndex = 0;
-  countryFilter = 'RU';
-  $('country').value = countryFilter;
-  sort = 'players';
-  descending = true;
-  for (const column of document.querySelectorAll('th[aria-sort]')) column.removeAttribute('aria-sort');
-  document.querySelector('[data-sort="players"]').parentElement.setAttribute('aria-sort', 'descending');
-  for (const id of checkIds) $(id).checked = false;
-  $('search').value = '';
+  serverFilters[tab] = {};
+  restoreFilters();
+  saveFilters();
   resetScrollAndFilter();
 };
 $('mod-search').oninput = () => { $('library-scroll').scrollTop = 0; updateLibrary(); };
@@ -858,6 +886,7 @@ $('check-updates').onclick = async event => {
 };
 $('settings-form').oninput = settingsChanged;
 $('profile').addEventListener('input', expandEmoji);
+$('profile').addEventListener('scroll', () => { $('profile-preview').scrollLeft = $('profile').scrollLeft; });
 $('profile').addEventListener('compositionend', event => { expandEmoji(event); settingsChanged(); });
 $('browse-installation').onclick = async () => {
   try {
@@ -941,7 +970,7 @@ async function requestInstall(andJoin) {
 }
 $('download').onclick = () => requestInstall(false);
 $('join-required').onclick = () => pendingMods ? requestInstall(true) : startJoin(null);
-$('join').onclick = () => startJoin([...serverPicked]);
+$('join').onclick = () => startJoin([...pickedMods]);
 
 async function startJoin(picked) {
   if (!selected || joining) return;
@@ -1023,17 +1052,18 @@ for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('sc
       setRows(next);
     } else scheduleVisibleDetails();
   }, 170);
-  if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(tab); });
+  if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
 }, { passive: true });
 window.addEventListener('resize', () => {
   cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(() => { frame = 0; paint(tab, true); });
+  frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers', true); });
 });
 setInterval(() => {
   if (pendingMods && !requestingMods) loadMods();
   scheduleVisibleDetails();
 }, 2000);
 api.onCatalogProgress(next => { if (refreshing) setRows(next, true); });
+restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
