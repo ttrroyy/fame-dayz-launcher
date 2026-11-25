@@ -157,6 +157,10 @@ tbody tr:not(.spacer-row):hover { background: #222225; }
 .click-row:has(.row-name:focus-visible) { outline: 1px solid #777781; outline-offset: -1px; }
 .click-row .row-name:focus-visible { outline: 0; }
 .checkbox-cell, .library th:first-child { text-align: center; }
+.checkbox-cell { position: relative; }
+.checkbox-cell label { position: absolute; inset: 0; display: grid; place-items: center; }
+.checkbox-cell label:has(input:enabled) { cursor: pointer; }
+.checkbox-cell label:has(input:disabled) { cursor: default; }
 .servers tbody td:nth-child(n+3):nth-child(-n+7) { text-align: center; }
 .checkbox-cell input { vertical-align: middle; }
 .row-name strong, .row-name small, .cell-ellipsis { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

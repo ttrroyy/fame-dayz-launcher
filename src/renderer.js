@@ -381,7 +381,7 @@ api.onWorkshopProgress((id, progress) => {
 function showPickedCount() {
   label('picked-mod-count', tr('pickedCount', fmt(pickedMods.size)));
   $('launch-picked').disabled = joining;
-  $('mod-reset').disabled = !pickedMods.size && !$('mod-search').value;
+  $('mod-reset').disabled = !pickedMods.size;
   $('mods-unsubscribe-picked').disabled = !pickedMods.size || changingSubscriptions;
 }
 
@@ -406,7 +406,7 @@ function libraryRow(mod) {
   row.dataset.id = mod.id;
   row.classList.add('click-row');
   const openWorkshop = () => libraryAction('workshop', mod);
-  row.onclick = event => { if (!event.target.closest('button, input, a')) openWorkshop(); };
+  row.onclick = event => { if (!event.target.closest('button, input, a, .checkbox-cell')) openWorkshop(); };
   const pick = checkbox(pickedMods.has(mod.id), !mod.installed, tr('chooseMod') + ' · ' + mod.name, checked => {
     if (checked) pickedMods.add(mod.id);
     else pickedMods.delete(mod.id);
@@ -414,7 +414,9 @@ function libraryRow(mod) {
     $('library-scroll').scrollTop = 0;
     updateLibrary();
   });
-  cell(row, '', 'checkbox-cell').append(pick);
+  const hitbox = document.createElement('label');
+  hitbox.append(pick);
+  cell(row, '', 'checkbox-cell').append(hitbox);
   const name = button(mod.name, tr('openWorkshop') + ' · ' + mod.name, openWorkshop, 'row-name cell-ellipsis');
   name.dataset.key = 'name';
   row.insertCell().append(name);
@@ -896,9 +898,8 @@ $('reset').onclick = () => {
   saveFilters();
   resetScrollAndFilter();
 };
-$('mod-search').oninput = () => { $('library-scroll').scrollTop = 0; showPickedCount(); updateLibrary(); };
+$('mod-search').oninput = () => { $('library-scroll').scrollTop = 0; updateLibrary(); };
 $('mod-reset').onclick = () => {
-  $('mod-search').value = '';
   pickedMods.clear();
   savePickedMods();
   $('mod-search').oninput();
