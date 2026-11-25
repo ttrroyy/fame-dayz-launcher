@@ -2,6 +2,9 @@ const changelog = [
   {
     version: '0.3.2',
     changes: [
+      ['FDZL запускает Steam, если клиент закрыт.',
+        'FDZL starts Steam if the client is closed.',
+        'FDZL запускає Steam, якщо клієнт закрито.'],
       ['Раздельные вкладки серверов, сохранение фильтров и прямой UDP-пинг.',
         'Separate server tabs, saved filters and direct UDP latency.',
         'Окремі вкладки серверів, збереження фільтрів і прямий UDP-пінг.'],

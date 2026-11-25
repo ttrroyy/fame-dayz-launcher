@@ -4,7 +4,7 @@ const { mkdir, readdir, readFile, rename, writeFile, stat } = require('node:fs/p
 const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
 const Steam = require('./steam');
-const { findDayz, validInstall } = require('./install');
+const { findDayz, validInstall, startSteamIfNeeded } = require('./install');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
 const country = require('./country');
@@ -285,7 +285,8 @@ app.whenReady().then(async () => {
     const error = await shell.openPath(folder);
     if (error) throw new Error('Не удалось открыть папку.');
   });
-  handle('cached-catalog', () => selectCatalog([]));
+  handle('cached-catalog', () => catalog.size ?
+    [...catalog.values()].map(({ workshopMods, mods, ...row }) => row) : selectCatalog([]));
   handle('set-installation', async (input, options) => {
     const next = typeof input === 'string' ? input.trim().replace(/^"(.*)"$/u, '$1') : '';
     if (!await validInstall(next)) throw new Error('Выберите папку, содержащую DayZ_x64.exe, DayZ_BE.exe и steam_api64.dll.');
@@ -465,6 +466,18 @@ app.whenReady().then(async () => {
 
   window.once('ready-to-show', () => window.show());
   await window.loadFile(path.join(__dirname, 'index.html'));
+  startSteamIfNeeded().then(async started => {
+    if (!started || !directory) return;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await sleep(2000);
+      if (window.isDestroyed()) return;
+      try {
+        getSteam();
+        window.webContents.send('steam-ready');
+        return;
+      } catch {}
+    }
+  }).catch(error => console.warn('Steam startup:', error.message));
 });
 
 app.on('window-all-closed', () => app.quit());

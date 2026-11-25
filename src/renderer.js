@@ -1063,6 +1063,10 @@ setInterval(() => {
   scheduleVisibleDetails();
 }, 2000);
 api.onCatalogProgress(next => { if (refreshing) setRows(next, true); });
+api.onSteamReady(() => {
+  if (tab === 'mods') loadLibrary();
+  refresh();
+});
 restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {

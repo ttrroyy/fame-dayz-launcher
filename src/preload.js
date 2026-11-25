@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   catalog: () => request('catalog'),
   cachedCatalog: () => request('cached-catalog'),
   onCatalogProgress: callback => ipcRenderer.on('catalog-progress', (_event, rows) => callback(rows)),
+  onSteamReady: callback => ipcRenderer.on('steam-ready', () => callback()),
   mods: id => request('mods', id),
   modSummary: ids => request('mod-summary', ids),
   refreshServer: id => request('refresh-server', id),
