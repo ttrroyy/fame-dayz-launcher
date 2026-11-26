@@ -17,6 +17,11 @@ const openProcess = kernel.func('void *OpenProcess(uint32_t, bool, uint32_t)');
 const imageName = kernel.func('bool QueryFullProcessImageNameW(void *, uint32_t, void *, void *)');
 const closeHandle = kernel.func('bool CloseHandle(void *)');
 const isAdmin = shell.func('bool IsUserAnAdmin()');
+const enumWindows = user.func('bool EnumWindows(void *, void *)');
+const windowText = user.func('int32_t GetWindowTextW(void *, void *, int32_t)');
+const windowVisible = user.func('bool IsWindowVisible(void *)');
+const sendMsg = user.func('intptr_t SendMessageW(void *, uint32_t, uintptr_t, intptr_t)');
+const enumProc = koffi.proto('bool EnumWindowsProc(void *, void *)');
 
 function modeAt(index) {
   // DEVMODEW, without driver-private data.
@@ -128,4 +133,29 @@ async function fitDayzWindow(width, height) {
   return false;
 }
 
-module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, fitDayzWindow, isAdmin };
+function dismissBattleyeDialog() {
+  const WM_COMMAND = 0x0111;
+  const IDOK = 1;
+  const buffer = Buffer.alloc(1024);
+  let dismissed = false;
+  const callback = koffi.register((hwnd) => {
+    if (dismissed || !windowVisible(hwnd)) return true;
+    const length = windowText(hwnd, buffer, 512);
+    if (length > 0 && /battl?eye/iu.test(buffer.toString('utf16le', 0, length * 2))) {
+      sendMsg(hwnd, WM_COMMAND, IDOK, 0);
+      dismissed = true;
+      return false;
+    }
+    return true;
+  }, koffi.pointer(enumProc));
+  try {
+    enumWindows(callback, null);
+  } catch {
+    // A transient Win32 error must not abort the launch.
+  } finally {
+    koffi.unregister(callback);
+  }
+  return dismissed;
+}
+
+module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, fitDayzWindow, isAdmin, dismissBattleyeDialog };

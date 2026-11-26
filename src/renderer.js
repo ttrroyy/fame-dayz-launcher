@@ -33,6 +33,7 @@ let revision = 0;
 let directory;
 let options = {};
 let settingsBaseline;
+let reshadeState = 'none';
 let profileBaseline = {};
 let profileRequest = 0;
 let savingSettings = false;
@@ -109,7 +110,8 @@ function readable(error) {
   if (message === 'DayZ завершает работу.') return tr('dayzClosing');
   if (message === 'Запуск отменён.') return tr('cancelledLaunch');
   if (message === strings.dayzStopDenied[0]) return tr('dayzStopDenied');
-  if (message === 'DayZ не запустилась за 45 секунд.') return tr('dayzTimeout');
+  if (message === 'DayZ не запустилась. Проверьте BattlEye и файлы игры.') return tr('dayzLaunchFailed');
+  if (message === 'DayZ не запустилась.') return tr('dayzTimeout');
   if (language === 'ru') return error?.message || tr('operationFailed');
   const text = error?.message || '';
   if (text.includes('Перезапустите FDZL')) return tr('restartFolder');
@@ -867,6 +869,7 @@ function settingsValues() {
     pause: $('no-pause').checked,
     crosshairEnabled: $('crosshair-enabled').checked,
     repairBattleye: $('repair-battleye').checked,
+    reshadeFix: $('reshade-fix').checked,
     video: { enabled: $('video-enabled').checked, output: $('video-output').value, size: $('video-size').value },
     noBenchmark: $('no-benchmark').checked,
     scriptDebug: $('script-debug').checked,
@@ -875,6 +878,8 @@ function settingsValues() {
 }
 
 function settingsChanged() {
+  $('reshade-fix').disabled = !$('repair-battleye').checked || reshadeState === 'none';
+  if (($('reshade-fix').disabled) && $('reshade-fix').checked) $('reshade-fix').checked = false;
   $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
   const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length;
@@ -941,6 +946,21 @@ async function openSettings() {
   $('no-pause').checked = Boolean(options.pause);
   $('crosshair-enabled').checked = Boolean(options.crosshairEnabled);
   $('repair-battleye').checked = Boolean(options.repairBattleye);
+  $('reshade-fix').checked = Boolean(options.reshadeFix);
+  api.reshadeState().then(state => {
+    if (request !== profileRequest || !dialog.open) return;
+    reshadeState = state;
+    if (state === 'none') $('reshade-fix').checked = false;
+    settingsBaseline = JSON.stringify({ ...JSON.parse(settingsBaseline), reshadeFix: $('reshade-fix').checked });
+    settingsChanged();
+  }).catch(() => {
+    if (request === profileRequest && dialog.open) {
+      reshadeState = 'none';
+      $('reshade-fix').checked = false;
+      settingsBaseline = JSON.stringify({ ...JSON.parse(settingsBaseline), reshadeFix: false });
+      settingsChanged();
+    }
+  });
   $('video-enabled').checked = Boolean(options.video?.enabled);
   $('video-output').value = options.video?.output || 'fullscreen';
   $('video-size').replaceChildren(new Option(options.video?.size?.replace('x', ' × ') || '', options.video?.size || ''));

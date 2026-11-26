@@ -230,6 +230,29 @@ async function requireGameStopped() {
   if (launched || await dayzIsRunning(true)) throw new Error('DayZ уже запускается.');
 }
 
+async function reshadeState(dir) {
+  const target = dir || directory;
+  if (!target) return 'none';
+  const d3d = await stat(path.join(target, 'd3d11.dll')).catch(() => null);
+  const dxgi = await stat(path.join(target, 'dxgi.dll')).catch(() => null);
+  if (d3d?.isFile()) return 'enabled';
+  if (dxgi?.isFile()) return 'disabled';
+  return 'none';
+}
+
+async function applyReshadeFix(enabled) {
+  if (!directory) return;
+  const d3d = path.join(directory, 'd3d11.dll');
+  const dxgi = path.join(directory, 'dxgi.dll');
+  const hasD3d = await stat(d3d).catch(() => null);
+  const hasDxgi = await stat(dxgi).catch(() => null);
+  if (enabled) {
+    if (!hasD3d?.isFile() && hasDxgi?.isFile()) await rename(dxgi, d3d);
+  } else if (hasD3d?.isFile() && !hasDxgi?.isFile()) {
+    await rename(d3d, dxgi);
+  }
+}
+
 function launchProgress(stage) {
   if (!window.isDestroyed()) window.webContents.send('launch-progress', stage);
 }
@@ -279,10 +302,13 @@ async function startGame(server, modIds, password, signal) {
   if (launchOptions.repairBattleye) {
     launchProgress('repairingBattleye');
     const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
-    const restored = await restoreBattleye(directory, path.join(resources, 'BattleEye', 'BattlEye.zip'), signal, async () => {
+    await restoreBattleye(directory, path.join(resources, 'BattleEye', 'BattlEye.zip'), signal, async () => {
       if (await dayzIsRunning() || await dayzIsRunning(true)) throw new Error('DayZ уже запущена.');
     });
-    launchProgress(restored ? 'battleyeRestored' : 'battleyePreserved');
+    launchProgress('battleyeRestored');
+  }
+  if (launchOptions.repairBattleye) {
+    await applyReshadeFix(launchOptions.reshadeFix);
   }
   const video = launchOptions.video;
   let restoreConfig;
@@ -342,15 +368,22 @@ async function openGame(server, modPaths, password, signal) {
     signal.throwIfAborted();
   }
   launchProgress('waitingDayz');
-  const deadline = Date.now() + 45_000;
-  do {
+  const startedAt = Date.now();
+  for (;;) {
     signal.throwIfAborted();
+    if (window.isDestroyed()) break;
     const running = await dayzIsRunning();
     signal.throwIfAborted();
     if (running) return;
+    if (Date.now() - startedAt > 3000 && !await dayzIsRunning(true)) {
+      throw new Error('DayZ не запустилась. Проверьте BattlEye и файлы игры.');
+    }
+    if (launchOptions.repairBattleye && Date.now() - startedAt > 1500 && desktop.dismissBattleyeDialog()) {
+      launchProgress('battleyeConfirmed');
+    }
     await sleep(250, undefined, { signal });
-  } while (Date.now() < deadline && !window.isDestroyed());
-  throw new Error('DayZ не запустилась за 45 секунд.');
+  }
+  throw new Error('DayZ не запустилась.');
 }
 
 function restoreDisplay() {
@@ -526,6 +559,7 @@ app.whenReady().then(async () => {
       pause: options?.pause === true, video, noBenchmark: options?.noBenchmark === true,
       crosshairEnabled: options?.crosshairEnabled === true,
       repairBattleye: options?.repairBattleye === true,
+      reshadeFix: options?.repairBattleye === true && options?.reshadeFix === true,
       scriptDebug: options?.scriptDebug === true, runAsAdmin: options?.runAsAdmin === true };
     await mkdir(path.dirname(configPath()), { recursive: true });
     if (typeof options?.dayzControls?.lean === 'boolean' || typeof options?.dayzControls?.mouse === 'boolean') {
@@ -534,8 +568,9 @@ app.whenReady().then(async () => {
     await saveProfileControls(profileFolder, profileUser, path.join(app.getPath('userData'), 'dayz-profile-backup.json'),
       options?.dayzControls, () => writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8'));
     launchOptions = nextOptions;
-    configureOverlay();
     directory = normalized;
+    await applyReshadeFix(nextOptions.reshadeFix).catch(error => console.warn('FDZL reshade:', error.message));
+    configureOverlay();
     return { directory, launchOptions };
   });
 
@@ -710,6 +745,7 @@ app.whenReady().then(async () => {
     }, password);
   });
   handle('check-game-stopped', requireGameStopped);
+  handle('reshade-state', () => reshadeState());
   handle('stop-dayz', () => {
     if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
     if (stopGameJob) return stopGameJob;

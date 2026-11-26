@@ -53,6 +53,7 @@ input[type="checkbox"] {
 input[type="checkbox"]:checked { background: #d7d7dd; border-color: #d7d7dd; }
 input[type="checkbox"]:checked::after { content: ""; width: 7px; height: 4px; border: solid #202026; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
 input[type="checkbox"]:disabled { opacity: .4; cursor: default; }
+.tip-star { font-size: 10px; color: #797980; line-height: 1; margin-left: -3px; user-select: none; }
 p { margin: 0; color: var(--muted); line-height: 1.45; }
 h1, h2, h3 { margin: 0; font-weight: 600; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

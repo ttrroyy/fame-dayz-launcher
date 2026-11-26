@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   join: (server, password, picked) => request('join', server, password, picked),
   launch: (address, mods) => request('launch', address, mods),
   checkGameStopped: () => request('check-game-stopped'),
+  reshadeState: () => request('reshade-state'),
   stopDayz: () => request('stop-dayz'),
   resolveDirect: address => request('resolve-direct', address),
   onLaunchProgress: callback => ipcRenderer.on('launch-progress', (_event, stage) => callback(stage)),

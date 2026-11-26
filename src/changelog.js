@@ -1,5 +1,19 @@
 const changelog = [
   {
+    version: '0.4.4',
+    changes: [
+      ['Убрано автозакрытие через 45 секунд: запуск ждёт появления DayZ без тайм-аута, а при гибели процесса BattlEye показывает ошибку.',
+        'Removed the 45-second auto-close: launch waits for DayZ without a timeout and reports an error when the BattlEye process dies.',
+        'Прибрано автозакриття через 45 секунд: запуск чекає появи DayZ без тайм-аута, а при загибелі процесу BattlEye показує помилку.'],
+      ['Окно BattlEye после замены файлов закрывается автоматически (OK).',
+        'The BattlEye dialog after file replacement is dismissed automatically (OK).',
+        'Вікно BattlEye після заміни файлів закривається автоматично (OK).'],
+      ['Галка «Фикс Reshade» сохраняется, а dxgi.dll переименовывается сразу при сохранении настроек.',
+        'The Reshade fix checkbox persists, and dxgi.dll is renamed as soon as settings are saved.',
+        'Прапорець «Фікс Reshade» зберігається, а dxgi.dll переіменовується одразу після збереження налаштувань.'],
+    ],
+  },
+  {
     version: '0.4.3',
     changes: [
       ['Фикс BattlEye восстанавливает проверенные файлы DayZ перед запуском.',
