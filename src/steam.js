@@ -138,9 +138,6 @@ class Steam {
       this.servers(null, 120_000, progress),
     ]);
     if (results.every(result => result.status === 'rejected')) throw results[1].reason;
-    for (const result of results) {
-      if (result.status === 'fulfilled') progress(result.value.rows);
-    }
     await known;
     while (probing) await probing;
     const partial = results.some(result => result.status === 'rejected' || result.value.partial);
@@ -149,6 +146,12 @@ class Steam {
 
   async servers(filter, timeout, onProgress) {
     const rows = new Map();
+    const changed = new Map();
+    const report = () => {
+      if (!changed.size) return;
+      onProgress([...changed.values()]);
+      changed.clear();
+    };
     let complete = null;
     let handle;
     let failure;
@@ -156,7 +159,11 @@ class Steam {
       [listEvent, (_self, request, index) => {
         try {
           const row = serverRow(this.serverDetail(this.matchmaking, request, index));
-          if (row) mergeServer(rows, row);
+          if (!row) return;
+          const previous = rows.get(row.id);
+          mergeServer(rows, row);
+          const current = rows.get(row.id);
+          if (current !== previous) changed.set(row.id, current);
         } catch (error) {
           failure = error;
         }
@@ -177,19 +184,18 @@ class Steam {
       handle = this.requestList(this.matchmaking, APP, filters || null, filter ? 1 : 0, response.object);
       if (!handle) throw new Error('Steam не принял запрос списка серверов.');
       const deadline = Date.now() + timeout;
-      let reported = 0;
       let reportAfter = 0;
       while (complete === null && !failure && Date.now() < deadline) {
         await delay(100);
-        if (reported !== rows.size && Date.now() >= reportAfter) {
-          reported = rows.size;
+        if (changed.size && Date.now() >= reportAfter) {
           reportAfter = Date.now() + 1500;
-          onProgress([...rows.values()]);
+          report();
         }
       }
       if (failure) throw failure;
       if (!rows.size && complete !== 2) throw new Error('Steam не вернул доступные серверы. Проверьте сеть и повторите запрос.');
-      return { rows: [...rows.values()], partial: complete === null };
+      report();
+      return { partial: complete === null };
     } finally {
       if (handle) this.releaseList(this.matchmaking, handle);
       response.dispose();

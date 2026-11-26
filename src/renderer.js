@@ -33,6 +33,11 @@ let revision = 0;
 let directory;
 let options = {};
 let settingsBaseline;
+let profileBaseline = {};
+let profileRequest = 0;
+let savingSettings = false;
+let crosshairDesign = FDZLCrosshair.normalize();
+let displayModes = [];
 let updateResult;
 let checkingUpdates = false;
 let refreshing = false;
@@ -45,11 +50,14 @@ let changingSubscriptions = false;
 let pendingMods = false;
 let checkingMods = false;
 let joining = false;
+let stoppingGame = false;
+let activeLaunch;
 let queuedJoin;
 let requestingMods = false;
 let scrolling = false;
 let scrollIdle;
 let queuedRows;
+let catalogPaintPending = false;
 const pickedMods = new Set(storage('fdzl-launch-mods', []));
 const favorites = new Set(storage('fdzl-favorites', []));
 const played = storage('fdzl-played', {});
@@ -57,9 +65,10 @@ const filterIds = ['country', 'map', 'version', 'ping', 'camera', 'mod-filter'];
 const checkIds = ['favorites', 'played', 'live', 'unlocked', 'not-full'];
 const serverFilters = storage('fdzl-server-filters', {}) || {};
 const dynamicFilters = new Set(['country', 'map', 'version']);
+const serverTab = () => tab === 'servers' || tab === 'official';
 
 function saveFilters() {
-  if (tab === 'mods') return;
+  if (!serverTab()) return;
   const values = serverFilters[tab] ||= {};
   for (const id of filterIds) if (!dynamicFilters.has(id)) values[id] = $(id).value;
   for (const id of checkIds) values[id] = $(id).checked;
@@ -96,6 +105,10 @@ function tr(key, ...values) {
 function readable(error) {
   const message = error?.message || '';
   if (message === 'DayZ уже запущена.') return tr('dayzRunning');
+  if (message === 'DayZ уже запускается.') return tr('dayzLaunching');
+  if (message === 'DayZ завершает работу.') return tr('dayzClosing');
+  if (message === 'Запуск отменён.') return tr('cancelledLaunch');
+  if (message === strings.dayzStopDenied[0]) return tr('dayzStopDenied');
   if (message === 'DayZ не запустилась за 45 секунд.') return tr('dayzTimeout');
   if (language === 'ru') return error?.message || tr('operationFailed');
   const text = error?.message || '';
@@ -143,6 +156,7 @@ function setLanguage(next) {
     updateLibrary();
     showPickedCount();
     renderUpdates();
+    renderCrosshairState();
     if (selected) renderDetails();
   }
 }
@@ -154,30 +168,57 @@ function updateOptions() {
     const values = [...new Set(rows.map(row => row[id]).filter(Boolean))];
     if (id === 'country' && selectedValue && !values.includes(selectedValue)) values.push(selectedValue);
     const display = value => id === 'country' ? regionNames.of(value) : id === 'map' ? mapName(value) : value;
-    values.sort((a, b) => id === 'version' ? collator.compare(b, a) : collator.compare(display(a), display(b)));
+    const choices = values.map(value => ({ value, name: display(value) }));
+    choices.sort((a, b) => id === 'version' ? collator.compare(b.name, a.name) : collator.compare(a.name, b.name));
+    const placeholder = tr(id === 'country' ? 'allCountries' : 'any');
     if (control.options.length !== values.length + 1 ||
-        values.some((value, index) => control.options[index + 1].value !== value ||
-          control.options[index + 1].label !== display(value))) {
-      control.replaceChildren(new Option(tr(id === 'country' ? 'allCountries' : 'any'), ''),
-        ...values.map(value => new Option(display(value), value)));
-    } else {
-      control.options[0].textContent = tr(id === 'country' ? 'allCountries' : 'any');
+        choices.some(({ value, name }, index) => control.options[index + 1].value !== value ||
+          control.options[index + 1].label !== name)) {
+      control.replaceChildren(new Option(placeholder, ''), ...choices.map(({ name, value }) => new Option(name, value)));
+    } else if (control.options[0].textContent !== placeholder) {
+      control.options[0].textContent = placeholder;
     }
-    control.value = values.includes(selectedValue) ? selectedValue : '';
+    const value = values.includes(selectedValue) ? selectedValue : '';
+    if (control.value !== value) control.value = value;
   }
 }
 
+function scheduleCatalogPaint() {
+  if (catalogPaintPending || !queuedRows || scrolling) return;
+  catalogPaintPending = true;
+  requestIdleCallback(() => {
+    catalogPaintPending = false;
+    if (!queuedRows || scrolling) return;
+    if (document.querySelector('.filters select:open')) {
+      catalogPaintPending = true;
+      setTimeout(() => {
+        catalogPaintPending = false;
+        scheduleCatalogPaint();
+      }, 150);
+      return;
+    }
+    const next = queuedRows;
+    queuedRows = null;
+    setRows(next);
+  }, { timeout: 350 });
+}
+
+function queueCatalogRows(next) {
+  queuedRows = next;
+  scheduleCatalogPaint();
+}
+
 function setRows(next, defer = false) {
-  if (defer && scrolling) {
-    queuedRows = next;
-    return;
-  }
+  if (defer && (scrolling || document.querySelector('.filters select:open'))) return queueCatalogRows(next);
   const scroller = $('server-scroll');
   const offset = scroller.scrollTop;
   const anchor = offset > rowHeight * 2 ? visibleRows[Math.floor(offset / rowHeight)]?.id : null;
   rows = next;
-  updateOptions();
-  updateServerList(anchor, offset % rowHeight);
+  if (!serverTab()) renderServerStatus();
+  else {
+    updateOptions();
+    updateServerList(anchor, offset % rowHeight);
+  }
   if (selected) {
     const fresh = next.find(row => row.id === selected.id);
     if (fresh) {
@@ -188,6 +229,7 @@ function setRows(next, defer = false) {
 }
 
 function updateServerList(anchor, remainder = 0) {
+  if (!serverTab()) return renderServerStatus();
   const query = $('search').value.toLowerCase().trim();
   const map = $('map').value;
   const version = $('version').value;
@@ -233,6 +275,15 @@ function updateServerList(anchor, remainder = 0) {
     }
     return (descending ? -order : order) || collator.compare(a.name, b.name);
   });
+  if (anchor) {
+    const index = visibleRows.findIndex(row => row.id === anchor);
+    if (index >= 0) $('server-scroll').scrollTop = index * rowHeight + remainder;
+  }
+  renderServerStatus();
+  paint('servers', true);
+}
+
+function renderServerStatus() {
   const official = rows.reduce((count, row) => count + Number(row.official), 0);
   const players = rows.reduce((count, row) => count + row.players, 0);
   label('status', tr('playerCountTitle', fmt(players)));
@@ -247,11 +298,6 @@ function updateServerList(anchor, remainder = 0) {
   label('empty-copy', catalogError ? readable(catalogError) :
     refreshing ? tr('waitSteam') : rows.length ? tr('adjustFilters') : catalogLoaded ? tr('noRows') : tr('checking'));
   show('empty-settings', Boolean(catalogError && !directory));
-  if (anchor) {
-    const index = visibleRows.findIndex(row => row.id === anchor);
-    if (index >= 0) $('server-scroll').scrollTop = index * rowHeight + remainder;
-  }
-  paint('servers', true);
 }
 
 function button(text, description, action, className = 'symbol') {
@@ -395,7 +441,9 @@ api.onWorkshopProgress((id, progress) => {
 
 function showPickedCount() {
   label('picked-mod-count', tr('pickedCount', fmt(pickedMods.size)));
-  $('launch-picked').disabled = joining;
+  $('launch-picked').disabled = joining || stoppingGame;
+  $('mods-pick-all').disabled = libraryBusy || changingSubscriptions ||
+    !library.some(mod => mod.installed && !pickedMods.has(mod.id));
   $('mod-reset').disabled = !pickedMods.size;
   $('mods-unsubscribe-picked').disabled = !pickedMods.size || changingSubscriptions;
 }
@@ -452,13 +500,13 @@ function libraryRow(mod) {
 
 const tableWindows = new Map();
 function paint(view, force) {
-  if (view === 'servers' ? tab === 'mods' : tab !== 'mods') return;
+  if (view === 'servers' ? !serverTab() : tab !== 'mods') return;
   const isServers = view === 'servers';
   const data = isServers ? visibleRows : visibleMods;
   const scroll = $(isServers ? 'server-scroll' : 'library-scroll');
   const body = $(isServers ? 'servers' : 'library');
   const first = Math.floor(scroll.scrollTop / rowHeight);
-  const batch = 12;
+  const batch = 8;
   const start = Math.max(0, Math.min(data.length, (Math.floor(first / batch) - 1) * batch));
   const end = Math.min(data.length, start + Math.ceil(scroll.clientHeight / rowHeight) + batch * 3);
   const previous = tableWindows.get(view);
@@ -509,10 +557,10 @@ function paint(view, force) {
 }
 
 function scheduleVisibleDetails() {
-  if (summaryTimer || refreshing || tab === 'mods' || summaryBusy || scrolling) return;
+  if (summaryTimer || refreshing || queuedRows || !serverTab() || summaryBusy || scrolling) return;
   summaryTimer = setTimeout(async () => {
     summaryTimer = null;
-    if (refreshing || tab === 'mods' || summaryBusy || scrolling) return;
+    if (refreshing || queuedRows || !serverTab() || summaryBusy || scrolling) return;
     const cycle = catalogCycle;
     const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
     const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
@@ -665,8 +713,8 @@ function renderDetails() {
   show('download', pendingMods);
   $('download').disabled = requestingMods || Boolean(selectedMods?.some(mod => mod.updating));
   $('join-required').textContent = tr(pendingMods ? 'installAndJoin' : 'join');
-  $('join-required').disabled = !selectedMods || joining || requestingMods;
-  $('join').disabled = joining || requestingMods;
+  $('join-required').disabled = !selectedMods || joining || stoppingGame || requestingMods;
+  $('join').disabled = joining || stoppingGame || requestingMods;
 }
 
 function openServer(server) {
@@ -721,17 +769,17 @@ async function refresh() {
   modSummaries.clear();
   catalogError = null;
   $('refresh').disabled = true;
-  updateServerList();
+  renderServerStatus();
   try {
     const result = await api.catalog();
     catalogLoaded = true;
-    setRows(result.rows);
+    queueCatalogRows(result.rows);
   } catch (error) {
     catalogError = error;
   } finally {
     refreshing = false;
     $('refresh').disabled = false;
-    updateServerList();
+    renderServerStatus();
   }
 }
 
@@ -753,13 +801,13 @@ async function loadLibrary() {
   if (libraryBusy) return;
   libraryBusy = true;
   libraryError = null;
-  $('mods-reload').disabled = true;
+  showPickedCount();
   updateLibrary();
   try { library = await api.library(); }
   catch (error) { libraryError = error; }
   finally {
     libraryBusy = false;
-    $('mods-reload').disabled = false;
+    showPickedCount();
     updateLibrary();
   }
 }
@@ -817,7 +865,9 @@ function settingsValues() {
     threads: $('query-threads').valueAsNumber,
     splash: $('no-splash').checked,
     pause: $('no-pause').checked,
-    windowed: $('windowed').checked,
+    crosshairEnabled: $('crosshair-enabled').checked,
+    repairBattleye: $('repair-battleye').checked,
+    video: { enabled: $('video-enabled').checked, output: $('video-output').value, size: $('video-size').value },
     noBenchmark: $('no-benchmark').checked,
     scriptDebug: $('script-debug').checked,
     runAsAdmin: $('run-as-admin').checked,
@@ -825,7 +875,18 @@ function settingsValues() {
 }
 
 function settingsChanged() {
-  $('settings-save').disabled = settingsBaseline === JSON.stringify(settingsValues()) || !$('settings-form').checkValidity();
+  $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
+  show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
+  const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length;
+  $('settings-save').disabled = savingSettings || unchanged || !$('settings-form').checkValidity() ||
+    ($('video-enabled').checked && !$('video-size').value);
+}
+
+function profileChanges() {
+  return Object.fromEntries(['lean', 'mouse'].flatMap(key => {
+    const toggle = $('profile-' + key);
+    return toggle.disabled || toggle.checked === profileBaseline[key] ? [] : [[key, toggle.checked]];
+  }));
 }
 
 const nicknameSegments = new Intl.Segmenter();
@@ -871,12 +932,20 @@ function expandEmoji(event) {
   profilePreview();
 }
 
-function openSettings() {
+async function openSettings() {
+  const request = ++profileRequest;
+  const dialog = $('settings-dialog');
   $('dayz-directory').value = directory || '';
   $('profile').value = options.profile || 'Survivor';
   $('no-splash').checked = options.splash ?? true;
   $('no-pause').checked = Boolean(options.pause);
-  $('windowed').checked = Boolean(options.windowed);
+  $('crosshair-enabled').checked = Boolean(options.crosshairEnabled);
+  $('repair-battleye').checked = Boolean(options.repairBattleye);
+  $('video-enabled').checked = Boolean(options.video?.enabled);
+  $('video-output').value = options.video?.output || 'fullscreen';
+  $('video-size').replaceChildren(new Option(options.video?.size?.replace('x', ' × ') || '', options.video?.size || ''));
+  $('video-enabled').disabled = true;
+  displayModes = [];
   $('no-benchmark').checked = Boolean(options.noBenchmark);
   $('script-debug').checked = Boolean(options.scriptDebug);
   $('run-as-admin').checked = Boolean(options.runAsAdmin);
@@ -884,11 +953,98 @@ function openSettings() {
   $('extra-mods').value = options.additionalMods || '';
   $('query-threads').value = options.threads || 8;
   label('settings-status', '');
+  label('profile-controls-status', '');
+  for (const key of ['lean', 'mouse']) {
+    const toggle = $('profile-' + key);
+    toggle.checked = false;
+    toggle.disabled = true;
+  }
   profilePreview();
   settingsBaseline = JSON.stringify(settingsValues());
   settingsChanged();
-  $('settings-dialog').showModal();
+  dialog.showModal();
+  api.displayModes().then(({ sizes, current }) => {
+    if (request !== profileRequest || !dialog.open) return;
+    displayModes = sizes;
+    const size = sizes.some(item => item.key === options.video?.size) ? options.video.size :
+      sizes.some(item => item.key === current) ? current : sizes[0]?.key;
+    $('video-size').replaceChildren(...sizes.map(item => new Option(item.width + ' × ' + item.height, item.key)));
+    if (size) $('video-size').value = size;
+    $('video-enabled').disabled = !sizes.length && !$('video-enabled').checked;
+    settingsBaseline = JSON.stringify({ ...JSON.parse(settingsBaseline), video: settingsValues().video });
+    settingsChanged();
+  }).catch(() => {
+    if (request === profileRequest && dialog.open) $('video-enabled').disabled = !$('video-enabled').checked;
+  });
+  try {
+    const current = await api.profileControls();
+    if (request !== profileRequest || !dialog.open) return;
+    profileBaseline = current;
+    for (const key of ['lean', 'mouse']) {
+      const toggle = $('profile-' + key);
+      toggle.checked = current[key] === true;
+      toggle.disabled = current[key] === null;
+    }
+    if (current.ambiguous || current.lean === null || current.mouse === null) {
+      label('profile-controls-status', tr(current.ambiguous ? 'profileControlsAmbiguous' : 'profileControlsMissing'));
+    }
+    settingsChanged();
+  } catch (error) {
+    if (request === profileRequest && dialog.open) label('profile-controls-status', readable(error));
+  }
 }
+
+const crosshairFields = [...document.querySelectorAll('[data-crosshair]')];
+function renderCrosshairState() {
+  label('crosshair-state', tr(options.crosshairEnabled ? 'crosshairOn' : 'crosshairOff'));
+}
+function paintCrosshair() {
+  $('crosshair-preview').innerHTML = FDZLCrosshair.svg(crosshairDesign);
+}
+function showCrosshairDesign(value) {
+  crosshairDesign = FDZLCrosshair.normalize(value);
+  for (const field of crosshairFields) {
+    const part = crosshairDesign[field.dataset.crosshair];
+    if (field.type === 'checkbox') field.checked = part;
+    else field.value = part;
+  }
+  $('crosshair-preset').value = Object.keys(FDZLCrosshair.presets).find(key =>
+    JSON.stringify(FDZLCrosshair.presets[key]) === JSON.stringify(crosshairDesign)) || '';
+  paintCrosshair();
+}
+for (const field of crosshairFields) field.addEventListener('input', () => {
+  const value = field.type === 'checkbox' ? field.checked : field.type === 'range' ? field.valueAsNumber : field.value;
+  crosshairDesign = FDZLCrosshair.normalize({ ...crosshairDesign, [field.dataset.crosshair]: value });
+  $('crosshair-preset').value = '';
+  paintCrosshair();
+});
+$('crosshair-preset').onchange = event => {
+  if (event.target.value) showCrosshairDesign(FDZLCrosshair.presets[event.target.value]);
+};
+$('crosshair-settings').onclick = openSettings;
+$('save-crosshair').onclick = async () => {
+  try {
+    await api.setCrosshair(crosshairDesign);
+    setStatus('crosshair-status', tr('crosshairSaved'), true);
+  } catch (error) { setStatus('crosshair-status', readable(error)); }
+};
+$('crosshair-admin').onclick = async () => {
+  $('crosshair-admin').disabled = true;
+  try { await api.crosshairAdmin(); }
+  catch (error) {
+    setStatus('crosshair-status', error.message === strings.crosshairAdminError[0] ? tr('crosshairAdminError') : readable(error));
+    $('crosshair-admin').disabled = false;
+  }
+};
+showCrosshairDesign(crosshairDesign);
+api.crosshair().then(({ design, admin }) => {
+  showCrosshairDesign(design);
+  if (admin) {
+    $('crosshair-admin').dataset.text = 'crosshairAdminActive';
+    $('crosshair-admin').disabled = true;
+    label('crosshair-admin', tr('crosshairAdminActive'));
+  }
+}).catch(error => setStatus('crosshair-status', readable(error)));
 
 function renderUpdates() {
   const history = $('release-history');
@@ -923,6 +1079,7 @@ for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListene
 });
 document.addEventListener('pointerdown', event => {
   if (!$('language').contains(event.target)) $('language').open = false;
+  if (!$('launch-log').contains(event.target)) $('launch-log').open = false;
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('language').open) {
@@ -935,10 +1092,11 @@ for (const control of document.querySelectorAll('[data-tab]')) control.onclick =
   saveFilters();
   tab = control.dataset.tab;
   for (const peer of document.querySelectorAll('[data-tab]')) peer.setAttribute('aria-pressed', String(peer === control));
-  show('server-page', tab !== 'mods');
+  show('server-page', serverTab());
   show('mods-page', tab === 'mods');
+  show('crosshair-page', tab === 'crosshair');
   if (tab === 'mods') loadLibrary();
-  else { restoreFilters(); resetScrollAndFilter(); }
+  else if (serverTab()) { restoreFilters(); resetScrollAndFilter(); }
 };
 for (const control of document.querySelectorAll('[data-sort]')) control.onclick = () => {
   const key = control.dataset.sort;
@@ -963,6 +1121,11 @@ $('reset').onclick = () => {
   resetScrollAndFilter();
 };
 $('mod-search').oninput = () => { $('library-scroll').scrollTop = 0; updateLibrary(); };
+$('mods-pick-all').onclick = () => {
+  for (const mod of library) if (mod.installed) pickedMods.add(mod.id);
+  savePickedMods();
+  $('mod-search').oninput();
+};
 $('mod-reset').onclick = () => {
   pickedMods.clear();
   savePickedMods();
@@ -997,12 +1160,8 @@ $('browse-installation').onclick = async () => {
     }
   } catch (error) { label('settings-status', readable(error)); }
 };
-for (const control of document.querySelectorAll('[data-open-local]')) control.onclick = async () => {
-  try { await api.openLocal(control.dataset.openLocal); }
-  catch (error) { label('settings-status', readable(error)); }
-};
 async function workshopAll(action, control, picked) {
-  const status = control.id.startsWith('mods-') ? 'library-status' : 'settings-status';
+  const status = 'library-status';
   if (action === 'unsubscribe' && changingSubscriptions) return;
   if (action === 'unsubscribe') changingSubscriptions = true;
   control.disabled = true;
@@ -1024,20 +1183,18 @@ async function workshopAll(action, control, picked) {
     showPickedCount();
   }
 }
-$('update-all-workshop').onclick = event => workshopAll('download', event.currentTarget);
-$('mods-update-all').onclick = $('update-all-workshop').onclick;
+$('mods-update-all').onclick = event => workshopAll('download', event.currentTarget);
 function confirmBulkUnsubscribe(event) {
   const control = event.currentTarget;
   const picked = control.id === 'mods-unsubscribe-picked' ? [...pickedMods] : undefined;
   const key = picked ? 'unsubscribePicked' : 'unsubscribeAll';
   confirmAction(tr(key), tr(key + 'Confirm'), () => workshopAll('unsubscribe', control, picked));
 }
-for (const id of ['unsubscribe-all-workshop', 'mods-unsubscribe-all', 'mods-unsubscribe-picked']) {
+for (const id of ['mods-unsubscribe-all', 'mods-unsubscribe-picked']) {
   $(id).onclick = confirmBulkUnsubscribe;
 }
 $('empty-settings').onclick = openSettings;
 $('refresh').onclick = refresh;
-$('mods-reload').onclick = loadLibrary;
 $('workshop-browse').onclick = () => libraryAction('browse');
 $('favorite').onclick = () => { if (selected) toggleFavorite(selected.id); };
 $('copy-address').onclick = () => { if (selected) copyAddress(selected.id, 'copy-status'); };
@@ -1075,8 +1232,8 @@ $('join-required').onclick = () => startJoin(null, pendingMods);
 $('join').onclick = () => startJoin([...pickedMods]);
 
 async function startJoin(picked, installFirst = false) {
-  if (!selected || joining) return;
-  const { id, name, password: locked } = selected;
+  if (!selected || joining || stoppingGame) return;
+  const { id, password: locked } = selected;
   const password = $('password').value;
   if (locked && !password) {
     $('password').focus();
@@ -1085,12 +1242,12 @@ async function startJoin(picked, installFirst = false) {
     return;
   }
   $('server-dialog').close();
-  return runLaunch({ name, id, password, picked, installFirst });
+  return runLaunch({ id, password, picked, installFirst });
 }
 
 let previousLaunchLine;
-function logLaunch(message, name = '') {
-  const line = [message.replace(/[.…]+$/u, ''), name].filter(Boolean).join(' — ');
+function logLaunch(message) {
+  const line = message.replace(/[.…]+$/u, '');
   label('launch-status', line);
   $('launch-status').title = line;
   if (line === previousLaunchLine) return;
@@ -1105,25 +1262,26 @@ function logLaunch(message, name = '') {
   show('launch-log', true);
 }
 
-let launchTarget;
-api.onLaunchProgress(stage => logLaunch(tr(stage), launchTarget));
-async function runLaunch({ name, id, address, password, picked, installFirst = false, installOnly = false }) {
-  if (joining) return;
+api.onLaunchProgress(stage => { if (!activeLaunch?.stopRequested) logLaunch(tr(stage)); });
+async function runLaunch({ id, address, password, picked, installFirst = false, installOnly = false }) {
+  if (joining || stoppingGame) return;
+  const job = { cancelled: false, stopRequested: false };
+  activeLaunch = job;
   joining = true;
-  launchTarget = name;
   showPickedCount();
-  const log = (key, ...values) => logLaunch(tr(key, ...values), name);
+  const log = (key, ...values) => logLaunch(tr(key, ...values));
   try {
     if (!installOnly) {
       log('checkingGame');
       await api.checkGameStopped();
     }
+    if (job.cancelled) return;
     if (installFirst && !id) {
       log('findingServerMods');
       id = await api.resolveDirect(address);
     }
+    if (job.cancelled) return;
     if (installFirst) {
-      const job = { cancelled: false };
       queuedJoin = job;
       show('cancel-join', true);
       await api.download(id);
@@ -1136,7 +1294,7 @@ async function runLaunch({ name, id, address, password, picked, installFirst = f
         await new Promise(resolve => setTimeout(resolve, 2000));
       }
       if (job.cancelled) {
-        log('cancelledLaunch');
+        if (!job.stopRequested) log('cancelledLaunch');
         return;
       }
       queuedJoin = null;
@@ -1147,6 +1305,7 @@ async function runLaunch({ name, id, address, password, picked, installFirst = f
     log('launching');
     if (id) {
       const launchedMods = await api.join(id, password, picked);
+      if (job.cancelled) return;
       if (picked == null) {
         pickedMods.clear();
         for (const modId of launchedMods) pickedMods.add(modId);
@@ -1154,6 +1313,7 @@ async function runLaunch({ name, id, address, password, picked, installFirst = f
         if (tab === 'mods') loadLibrary();
       }
     } else await api.launch(address, picked);
+    if (job.cancelled) return;
     const historyId = id || (address && address.ip + ':' + address.port);
     if (historyId) {
       played[historyId] = Date.now();
@@ -1162,16 +1322,36 @@ async function runLaunch({ name, id, address, password, picked, installFirst = f
     }
     log('dayzStarted');
   } catch (error) {
-    logLaunch(queuedJoin?.cancelled ? tr('cancelledLaunch') : readable(error), name);
+    if (!job.stopRequested) logLaunch(job.cancelled ? tr('cancelledLaunch') : readable(error));
   } finally {
     queuedJoin = null;
     show('cancel-join', false);
     joining = false;
-    launchTarget = undefined;
+    activeLaunch = undefined;
     showPickedCount();
     if (selected) renderDetails();
   }
 }
+$('stop-dayz').onclick = async () => {
+  if (stoppingGame) return;
+  stoppingGame = true;
+  const job = activeLaunch;
+  if (job) job.cancelled = job.stopRequested = true;
+  $('stop-dayz').disabled = true;
+  showPickedCount();
+  logLaunch(tr('stoppingDayz'));
+  try {
+    const stopped = await api.stopDayz();
+    logLaunch(tr(stopped || job ? 'dayzStopped' : 'dayzNotRunning'));
+  } catch (error) {
+    logLaunch(readable(error));
+  } finally {
+    stoppingGame = false;
+    $('stop-dayz').disabled = false;
+    showPickedCount();
+    if (selected) renderDetails();
+  }
+};
 $('cancel-join').onclick = () => {
   if (queuedJoin) queuedJoin.cancelled = true;
   show('cancel-join', false);
@@ -1181,7 +1361,7 @@ $('launch-picked').onclick = () => runLaunch({ picked: [...pickedMods] });
 $('direct-open').onclick = () => $('direct-dialog').showModal();
 $('direct-form').onsubmit = event => {
   event.preventDefault();
-  if (joining) return;
+  if (joining || stoppingGame) return;
   const action = event.submitter?.value || 'required';
   const address = { ip: $('direct-ip').value.trim(), port: $('direct-port').valueAsNumber,
     password: $('direct-password').value };
@@ -1191,7 +1371,7 @@ $('direct-form').onsubmit = event => {
     return;
   }
   $('direct-dialog').close();
-  runLaunch({ name: address.ip + ':' + address.port, address, password: address.password,
+  runLaunch({ address, password: address.password,
     installFirst: action !== 'picked', installOnly: action === 'install', picked: action === 'picked' ? [...pickedMods] : null });
 };
 $('direct-dialog').addEventListener('close', () => {
@@ -1200,19 +1380,28 @@ $('direct-dialog').addEventListener('close', () => {
 });
 $('settings-form').onsubmit = async event => {
   event.preventDefault();
-  const control = event.submitter;
-  control.disabled = true;
+  if (savingSettings) return;
+  savingSettings = true;
+  settingsChanged();
+  const request = profileRequest;
+  label('settings-status', '');
   try {
     const old = directory;
-    const { directory: edited, ...editedOptions } = settingsValues();
-    const saved = await api.setInstallation(edited, editedOptions);
+    const submitted = settingsValues();
+    const { directory: edited, ...editedOptions } = submitted;
+    const dayzControls = profileChanges();
+    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls });
     ({ directory, launchOptions: options } = saved);
-    settingsBaseline = JSON.stringify(settingsValues());
-    $('settings-dialog').close();
+    renderCrosshairState();
+    if (request === profileRequest) {
+      settingsBaseline = JSON.stringify(submitted);
+      profileBaseline = { ...profileBaseline, ...dayzControls };
+    }
     if (!old || old !== directory) refresh();
   } catch (error) {
-    label('settings-status', readable(error));
+    if (request === profileRequest) label('settings-status', readable(error));
   } finally {
+    savingSettings = false;
     settingsChanged();
   }
 };
@@ -1222,14 +1411,12 @@ for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('sc
   clearTimeout(scrollIdle);
   scrollIdle = setTimeout(() => {
     scrolling = false;
-    if (queuedRows) {
-      const next = queuedRows;
-      queuedRows = null;
-      setRows(next);
-    } else scheduleVisibleDetails();
+    if (queuedRows) scheduleCatalogPaint();
+    else scheduleVisibleDetails();
   }, 170);
   if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
 }, { passive: true });
+window.addEventListener('focus', () => { if (tab === 'mods') loadLibrary(); });
 window.addEventListener('resize', () => {
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
@@ -1238,7 +1425,7 @@ setInterval(() => {
   if (pendingMods && !requestingMods) loadMods();
   scheduleVisibleDetails();
 }, 2000);
-api.onCatalogProgress(next => { if (refreshing) setRows(next, true); });
+api.onCatalogProgress(next => { if (refreshing) queueCatalogRows(next); });
 api.onSteamReady(() => {
   if (tab === 'mods') loadLibrary();
   refresh();
@@ -1247,6 +1434,7 @@ restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
+  renderCrosshairState();
   const cached = await api.cachedCatalog();
   if (cached.length) setRows(cached);
   return refresh();

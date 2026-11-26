@@ -4,12 +4,6 @@ const { readFile, stat } = require('node:fs/promises');
 const path = require('node:path');
 const exec = promisify(execFile);
 
-async function dayzIsRunning() {
-  const { stdout } = await exec('tasklist.exe', ['/FI', 'IMAGENAME eq DayZ_x64.exe', '/FO', 'CSV', '/NH'],
-    { windowsHide: true, timeout: 5000 });
-  return /^"DayZ_x64\.exe",/imu.test(stdout);
-}
-
 async function steamRoots() {
   const registry = await exec('reg.exe', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'],
     { windowsHide: true }).then(({ stdout }) => stdout.match(/REG_SZ\s+([^\r\n]+)/u)?.[1].trim(), () => null);
@@ -61,4 +55,4 @@ async function findDayz() {
   return null;
 }
 
-module.exports = { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded, dayzIsRunning };
+module.exports = { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded };

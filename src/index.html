@@ -10,6 +10,7 @@
   <script src="i18n.js" defer></script>
   <script src="data/emoji-shortcodes.js" defer></script>
   <script src="changelog.js" defer></script>
+  <script src="crosshair.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
 <body>
@@ -37,6 +38,7 @@
     <button data-tab="servers" aria-pressed="true" data-text="communityServers"></button>
     <button data-tab="official" aria-pressed="false" data-text="officialServers"></button>
     <button data-tab="mods" aria-pressed="false" data-text="mods"></button>
+    <button data-tab="crosshair" aria-pressed="false" data-text="crosshairTab"></button>
   </nav>
   <main class="workspace">
     <section id="server-page" class="page">
@@ -91,13 +93,19 @@
       <aside class="filters">
         <h1 data-text="filters"></h1>
         <input id="mod-search" type="search" autocomplete="off" data-placeholder="modSearch" data-title="modSearch">
-        <div class="filter-actions">
-          <button id="mod-reset" data-text="clearPicked"></button>
-          <button id="workshop-browse" data-text="openWorkshop"></button>
-          <button id="mods-reload" class="primary" data-text="refresh"></button>
-          <button id="mods-update-all" data-text="updateAll"></button>
-          <button id="mods-unsubscribe-picked" data-text="unsubscribePicked"></button>
-          <button id="mods-unsubscribe-all" data-text="unsubscribeAll"></button>
+        <div class="filter-actions mod-actions">
+          <div class="mod-action-group">
+            <button id="mods-pick-all" data-text="pickAll" data-title="pickAllInstalled"></button>
+            <button id="mod-reset" data-text="clearPicked"></button>
+          </div>
+          <div class="mod-action-group">
+            <button id="workshop-browse" data-text="openWorkshop"></button>
+            <button id="mods-update-all" data-text="updateAllMods"></button>
+          </div>
+          <div class="mod-action-group" role="group" data-title="unsubscribe">
+            <button id="mods-unsubscribe-picked" data-text="unsubscribePickedShort" data-title="unsubscribePicked"></button>
+            <button id="mods-unsubscribe-all" data-text="unsubscribeAllShort" data-title="unsubscribeAll"></button>
+          </div>
         </div>
       </aside>
       <section class="list">
@@ -117,8 +125,42 @@
         <footer class="list-footer"><span id="library-count"></span><span id="library-status" role="status"></span></footer>
       </section>
     </section>
+    <section id="crosshair-page" hidden>
+      <div class="crosshair-editor">
+        <div id="crosshair-preview" class="crosshair-preview" aria-hidden="true"></div>
+        <div class="crosshair-fields">
+          <label><span data-text="crosshairPreset"></span><select id="crosshair-preset">
+            <option value="" data-text="crosshairCustom"></option>
+            <option value="classic" data-text="crosshairClassic"></option>
+            <option value="dot" data-text="crosshairDot"></option>
+            <option value="circle" data-text="crosshairCircle"></option>
+            <option value="dayz" data-text="crosshairDayz"></option>
+          </select></label>
+          <label><span data-text="crosshairShape"></span><select data-crosshair="shape">
+            <option value="cross" data-text="crosshairClassic"></option>
+            <option value="dot" data-text="crosshairDot"></option>
+            <option value="circle" data-text="crosshairCircle"></option>
+          </select></label>
+          <label><span data-text="size"></span><input data-crosshair="size" type="range" min="2" max="22"></label>
+          <label><span data-text="crosshairGap"></span><input data-crosshair="gap" type="range" min="0" max="14"></label>
+          <label><span data-text="crosshairThickness"></span><input data-crosshair="thickness" type="range" min="1" max="6"></label>
+          <label><span data-text="crosshairStretch"></span><input data-crosshair="stretch" type="range" min="60" max="165"></label>
+          <label><span data-text="crosshairOpacity"></span><input data-crosshair="opacity" type="range" min="10" max="100"></label>
+          <label><span data-text="crosshairColor"></span><input data-crosshair="color" type="color"></label>
+          <label><span data-text="crosshairOutline"></span><input data-crosshair="outline" type="checkbox"></label>
+          <button type="button" id="save-crosshair" class="primary" data-text="save"></button>
+        </div>
+        <div class="crosshair-actions">
+          <p id="crosshair-state"></p>
+          <button type="button" id="crosshair-settings" data-text="openSettings"></button>
+          <button type="button" id="crosshair-admin" data-text="crosshairAdmin"></button>
+          <p id="crosshair-status" role="status"></p>
+        </div>
+      </div>
+    </section>
   </main>
   <footer class="launch-bar">
+    <button type="button" id="stop-dayz" data-text="stopDayz"></button>
     <div class="launch-feedback">
       <span id="launch-status" role="status"></span>
       <details id="launch-log" hidden>
@@ -200,9 +242,24 @@
           <label><input id="no-benchmark" type="checkbox"><span data-text="noBenchmark"></span></label>
           <label><input id="no-pause" type="checkbox"><span data-text="noPause"></span></label>
           <label><input id="script-debug" type="checkbox"><span data-text="scriptDebug"></span></label>
-          <label><input id="windowed" type="checkbox"><span data-text="windowed"></span></label>
           <label><input id="run-as-admin" type="checkbox"><span data-text="runAsAdmin"></span></label>
+          <label><input id="crosshair-enabled" type="checkbox"><span data-text="crosshairEnabled"></span></label>
+          <label><input id="repair-battleye" type="checkbox"><span data-text="repairBattleye"></span></label>
+          <label><input id="profile-lean" type="checkbox" disabled><span data-text="leanWhileRunning"></span></label>
+          <label><input id="profile-mouse" type="checkbox" disabled><span data-text="disableMouseSmoothing"></span></label>
         </div>
+        <p id="profile-controls-status" aria-live="polite"></p>
+      </div>
+      <div class="setting-block video-settings">
+        <label class="option-check"><input id="video-enabled" type="checkbox"><span data-text="overrideVideo"></span></label>
+        <fieldset id="video-fields" disabled>
+          <label><span data-text="videoOutput"></span><select id="video-output">
+            <option value="fullscreen" data-text="videoFullscreen"></option>
+            <option value="windowed" data-text="videoWindowed"></option>
+          </select></label>
+          <label><span data-text="videoResolution"></span><select id="video-size"></select></label>
+        </fieldset>
+        <p id="video-hint" data-text="videoHint" hidden></p>
       </div>
       <div class="setting-block">
         <label for="extra-parameters" data-text="extraParameters"></label>
@@ -210,11 +267,6 @@
         <label for="extra-mods" data-text="extraMods"></label>
         <input id="extra-mods" type="text" spellcheck="false" maxlength="2500" placeholder="D:\DayZMods\@MyMod;D:\DayZMods\@Example">
         <label class="threads-row"><span data-text="queryThreads"></span><input id="query-threads" type="number" min="1" max="16" required></label>
-      </div>
-      <div class="setting-block setting-actions">
-        <button type="button" id="update-all-workshop" data-text="updateAll"></button>
-        <button type="button" id="unsubscribe-all-workshop" data-text="unsubscribeAll"></button>
-        <button type="button" data-open-local="settings" data-text="openDataFolder"></button>
       </div>
       <p id="settings-status" role="alert"></p>
       <button class="primary" id="settings-save" type="submit" data-text="save" disabled></button>

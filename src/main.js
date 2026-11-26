@@ -1,10 +1,23 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } = require('electron');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
+
 const { spawn } = require('node:child_process');
 const { mkdir, readdir, readFile, rename, writeFile, stat } = require('node:fs/promises');
 const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
+const { userInfo } = require('node:os');
+const desktop = require('./desktop');
+const { prepareGameVideo } = require('./dayz-video');
+const { normalize: normalizeCrosshair, fromStored: storedCrosshair } = require('./crosshair');
+const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
-const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded, dayzIsRunning } = require('./install');
+const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
+const { dayzIsRunning, stopDayz } = require('./game-process');
+const restoreBattleye = require('./battleye-repair');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
 const country = require('./country');
@@ -19,6 +32,13 @@ let refresh;
 let launched;
 let catalog = new Map();
 let launchOptions = {};
+let crosshair = normalizeCrosshair();
+let overlay;
+let overlayTimer;
+let displayRestore;
+let displayTimer;
+let stopGameJob;
+let stopGeneration = 0;
 const modRequests = new Map();
 const verification = new Map();
 const verified = new Map();
@@ -205,27 +225,33 @@ async function installedStates(mods) {
 }
 
 async function requireGameStopped() {
+  if (stopGameJob) throw new Error('DayZ завершает работу.');
   if (await dayzIsRunning()) throw new Error('DayZ уже запущена.');
-  if (launched) throw new Error('DayZ уже запускается.');
+  if (launched || await dayzIsRunning(true)) throw new Error('DayZ уже запускается.');
 }
 
 function launchProgress(stage) {
   if (!window.isDestroyed()) window.webContents.send('launch-progress', stage);
 }
 
-async function launchGame(server, modIds, password) {
+async function launchGame(prepare, password) {
+  const generation = stopGeneration;
   await requireGameStopped();
+  if (generation !== stopGeneration) throw new Error('Запуск отменён.');
   if (launched) throw new Error('DayZ уже запускается.');
-  const token = {};
+  const token = new AbortController();
   launched = token;
   try {
-    await startGame(server, modIds, password);
+    const { server, mods } = await prepare();
+    token.signal.throwIfAborted();
+    await startGame(server, mods, password, token.signal);
+    return mods;
   } finally {
     if (launched === token) launched = null;
   }
 }
 
-async function startGame(server, modIds, password) {
+async function startGame(server, modIds, password, signal) {
   if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
   if (typeof password !== 'string' || password.length > 128 || server?.password && !password) {
     throw new Error('Введите пароль сервера.');
@@ -248,6 +274,56 @@ async function startGame(server, modIds, password) {
     throw new Error('Дождитесь установки всех выбранных модов в Steam.');
   }
   if (await dayzIsRunning()) throw new Error('DayZ уже запущена.');
+  if (await dayzIsRunning(true)) throw new Error('DayZ уже запускается.');
+  signal.throwIfAborted();
+  if (launchOptions.repairBattleye) {
+    launchProgress('repairingBattleye');
+    const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
+    const restored = await restoreBattleye(directory, path.join(resources, 'BattleEye', 'BattlEye.zip'), signal, async () => {
+      if (await dayzIsRunning() || await dayzIsRunning(true)) throw new Error('DayZ уже запущена.');
+    });
+    launchProgress(restored ? 'battleyeRestored' : 'battleyePreserved');
+  }
+  const video = launchOptions.video;
+  let restoreConfig;
+  let windowMode;
+  if (video?.enabled) {
+    const mode = desktop.resolveMode(video.size);
+    restoreConfig = await prepareGameVideo(path.join(app.getPath('documents'), 'DayZ', 'DayZ.cfg'), video.output, mode);
+    try {
+      signal.throwIfAborted();
+      if (video.output === 'windowed') {
+        displayRestore = desktop.switchMode(mode);
+        windowMode = mode;
+      }
+    } catch (error) {
+      await restoreConfig();
+      throw error;
+    }
+  }
+  try {
+    await openGame(server, modPaths, password, signal);
+    if (displayRestore) {
+      let fitted = false;
+      let fitting = false;
+      displayTimer = setInterval(async () => {
+        if (!await dayzIsRunning().catch(() => true)) restoreDisplay();
+        else if (!fitted && !fitting) {
+          fitting = true;
+          try { fitted = await desktop.fitDayzWindow(windowMode.width, windowMode.height); }
+          finally { fitting = false; }
+        }
+      }, 750);
+    }
+  } catch (error) {
+    restoreDisplay();
+    await restoreConfig?.();
+    throw error;
+  }
+}
+
+async function openGame(server, modPaths, password, signal) {
+  signal.throwIfAborted();
   const args = launchArguments(server, [...new Set(modPaths)], password, launchOptions);
   const executable = path.join(directory, 'DayZ_BE.exe');
   launchProgress('startingBattleye');
@@ -261,13 +337,68 @@ async function startGame(server, modIds, password) {
     });
     child.unref();
   }
+  if (signal.aborted) {
+    await stopDayz(directory).catch(() => {});
+    signal.throwIfAborted();
+  }
   launchProgress('waitingDayz');
   const deadline = Date.now() + 45_000;
   do {
-    if (await dayzIsRunning()) return;
-    await sleep(1000);
+    signal.throwIfAborted();
+    const running = await dayzIsRunning();
+    signal.throwIfAborted();
+    if (running) return;
+    await sleep(250, undefined, { signal });
   } while (Date.now() < deadline && !window.isDestroyed());
   throw new Error('DayZ не запустилась за 45 секунд.');
+}
+
+function restoreDisplay() {
+  clearInterval(displayTimer);
+  const restore = displayRestore;
+  displayRestore = undefined;
+  restore?.();
+}
+
+function syncOverlay() {
+  const center = !window.isDestroyed() && desktop.dayzCenter();
+  if (!center) {
+    if (overlay?.isVisible()) overlay.hide();
+    return;
+  }
+  const point = screen.screenToDipPoint(center);
+  if (!overlay) {
+    overlay = new BrowserWindow({
+      width: 128, height: 128, frame: false, transparent: true, focusable: false, show: false,
+      skipTaskbar: true, resizable: false, movable: false, fullscreenable: false, hasShadow: false,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    overlay.setIgnoreMouseEvents(true);
+    overlay.setAlwaysOnTop(true, 'screen-saver');
+    overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    overlay.webContents.on('will-navigate', event => event.preventDefault());
+    redrawOverlay();
+  }
+  const x = Math.round(point.x) - 64;
+  const y = Math.round(point.y) - 64;
+  const bounds = overlay.getBounds();
+  if (bounds.x !== x || bounds.y !== y) overlay.setPosition(x, y);
+  if (!overlay.isVisible() && !overlay.webContents.isLoading()) overlay.showInactive();
+}
+
+function redrawOverlay() {
+  overlay?.loadFile(path.join(__dirname, 'overlay.html'), { query: { design: JSON.stringify(crosshair) } })
+    .catch(error => console.warn('FDZL overlay:', error.message));
+}
+
+function configureOverlay() {
+  clearInterval(overlayTimer);
+  if (launchOptions.crosshairEnabled) {
+    overlayTimer = setInterval(syncOverlay, 150);
+  } else {
+    overlay?.destroy();
+    overlay = undefined;
+  }
 }
 
 function configPath() {
@@ -287,16 +418,25 @@ function handle(channel, fn) {
   });
 }
 
+app.on('second-instance', () => {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  if (window.isVisible()) window.focus();
+});
+
 app.whenReady().then(async () => {
   const saved = await readFile(configPath(), 'utf8').then(JSON.parse).catch(() => ({}));
+  const crosshairFile = path.join(app.getPath('userData'), 'fdzl-crosshair.json');
+  crosshair = storedCrosshair(await readFile(crosshairFile, 'utf8').then(JSON.parse).catch(() => undefined));
   const records = await readFile(gameCachePath(), 'utf8').then(JSON.parse).catch(() => []);
   if (Array.isArray(records)) {
     for (const entry of records.slice(-200)) {
       if (typeof entry?.server?.id === 'string' && Array.isArray(entry.mods)) remembered.set(entry.server.id, entry);
     }
   }
-  const savedProfile = saved?.launchOptions?.profile;
-  launchOptions = { splash: true, threads: 8, ...saved?.launchOptions,
+  const { windowed: _legacyWindowed, ...savedLaunchOptions } = saved?.launchOptions || {};
+  const savedProfile = savedLaunchOptions.profile;
+  launchOptions = { splash: true, threads: 8, ...savedLaunchOptions,
     profile: typeof savedProfile === 'string' && savedProfile.trim() || 'Survivor' };
   directory = await validInstall(saved?.directory) ? normalizeInstallPath(saved.directory) : await findDayz();
   window = new BrowserWindow({
@@ -315,6 +455,12 @@ app.whenReady().then(async () => {
   };
   window.on('maximize', reportWindowState);
   window.on('unmaximize', reportWindowState);
+  window.on('closed', () => {
+    clearInterval(overlayTimer);
+    overlay?.destroy();
+    overlay = undefined;
+  });
+  configureOverlay();
 
   handle('window', action => {
     if (action === 'minimize') window.minimize();
@@ -322,18 +468,36 @@ app.whenReady().then(async () => {
     if (action === 'close') window.close();
   });
   handle('installation', () => ({ directory, launchOptions }));
+  handle('display-modes', desktop.displayChoices);
+  handle('crosshair', () => ({ design: crosshair, admin: desktop.isAdmin() }));
+  handle('set-crosshair', async input => {
+    const design = normalizeCrosshair(input);
+    await mkdir(path.dirname(crosshairFile), { recursive: true });
+    await writeFile(crosshairFile, JSON.stringify(design), 'utf8');
+    crosshair = design;
+    redrawOverlay();
+    return crosshair;
+  });
+  handle('crosshair-admin', async () => {
+    if (desktop.isAdmin()) return;
+    await requireGameStopped();
+    app.releaseSingleInstanceLock();
+    try {
+      await launchElevated(process.execPath, app.isPackaged ? [] : [app.getAppPath()], path.dirname(process.execPath), () => {});
+      app.quit();
+    } catch {
+      if (!app.requestSingleInstanceLock()) app.quit();
+      throw new Error('Windows не перезапустила FDZL с правами администратора.');
+    }
+  });
+  const profileFolder = path.join(app.getPath('documents'), 'DayZ');
+  const profileUser = userInfo().username;
+  handle('profile-controls', async () => profileState(await readProfiles(profileFolder, profileUser)));
   handle('check-updates', () => findRelease(app.getVersion()));
   handle('open-releases', () => shell.openExternal(releasesUrl));
   handle('browse-installation', async () => {
     const result = await dialog.showOpenDialog(window, { defaultPath: directory || undefined, properties: ['openDirectory'] });
     return result.filePaths[0] || null;
-  });
-  handle('open-local', async target => {
-    let folder;
-    if (target === 'settings') folder = app.getPath('userData');
-    if (!folder) throw new Error('Папка недоступна.');
-    const error = await shell.openPath(folder);
-    if (error) throw new Error('Не удалось открыть папку.');
   });
   handle('cached-catalog', () => catalog.size ?
     [...catalog.values()].map(({ workshopMods, mods, ...row }) => row) : selectCatalog([]));
@@ -354,11 +518,23 @@ app.whenReady().then(async () => {
       throw new Error('Укажите локальные папки модов через точку с запятой.');
     }
     const threads = Number.isInteger(options?.threads) && options.threads >= 1 && options.threads <= 16 ? options.threads : 8;
-    launchOptions = { profile, parameters, additionalMods, threads, splash: options?.splash === true,
-      pause: options?.pause === true, windowed: options?.windowed === true, noBenchmark: options?.noBenchmark === true,
+    const video = { enabled: options?.video?.enabled === true,
+      output: options?.video?.output === 'windowed' ? 'windowed' : 'fullscreen',
+      size: typeof options?.video?.size === 'string' ? options.video.size : '' };
+    if (video.enabled) desktop.resolveMode(video.size);
+    const nextOptions = { profile, parameters, additionalMods, threads, splash: options?.splash === true,
+      pause: options?.pause === true, video, noBenchmark: options?.noBenchmark === true,
+      crosshairEnabled: options?.crosshairEnabled === true,
+      repairBattleye: options?.repairBattleye === true,
       scriptDebug: options?.scriptDebug === true, runAsAdmin: options?.runAsAdmin === true };
     await mkdir(path.dirname(configPath()), { recursive: true });
-    await writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions }), 'utf8');
+    if (typeof options?.dayzControls?.lean === 'boolean' || typeof options?.dayzControls?.mouse === 'boolean') {
+      await requireGameStopped();
+    }
+    await saveProfileControls(profileFolder, profileUser, path.join(app.getPath('userData'), 'dayz-profile-backup.json'),
+      options?.dayzControls, () => writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8'));
+    launchOptions = nextOptions;
+    configureOverlay();
     directory = normalized;
     return { directory, launchOptions };
   });
@@ -372,9 +548,23 @@ app.whenReady().then(async () => {
       verified.clear();
       let latest = [];
       let reference = [];
+      let displayTimer;
+      let lastDisplay = -Infinity;
       const display = () => {
+        if (window.isDestroyed()) return;
+        const delay = 2500 - (performance.now() - lastDisplay);
+        if (delay > 0) {
+          displayTimer ??= setTimeout(() => {
+            displayTimer = undefined;
+            display();
+          }, Math.ceil(delay));
+          return;
+        }
+        clearTimeout(displayTimer);
+        displayTimer = undefined;
+        lastDisplay = performance.now();
         const rows = selectCatalog(catalogWithReference(latest, reference, verified, true));
-        if (!window.isDestroyed()) window.webContents.send('catalog-progress', rows);
+        window.webContents.send('catalog-progress', rows);
       };
       const referenceRequest = readReference().then(rows => {
         reference = client ? rows : rows.map(row => ({ ...row, provisional: Number.isInteger(row.queryPort) && row.queryPort > 0 && row.queryPort <= 65535 }));
@@ -394,7 +584,10 @@ app.whenReady().then(async () => {
         await referenceRequest;
         const rows = selectCatalog(catalogWithReference(result.rows, reference, verified, false));
         return { rows, partial: result.partial };
-      }).finally(() => { refresh = null; });
+      }).finally(() => {
+        clearTimeout(displayTimer);
+        refresh = null;
+      });
     }
     return refresh;
   });
@@ -510,18 +703,29 @@ app.whenReady().then(async () => {
   });
 
   handle('join', async (id, password, picked) => {
-    await requireGameStopped();
-    const server = await getLiveServer(id);
-    const ids = picked ?? (await getMods(server)).map(mod => mod.id);
-    await launchGame(server, ids, password);
-    return ids;
+    return launchGame(async () => {
+      const server = await getLiveServer(id);
+      const mods = picked ?? (await getMods(server)).map(mod => mod.id);
+      return { server, mods };
+    }, password);
   });
   handle('check-game-stopped', requireGameStopped);
+  handle('stop-dayz', () => {
+    if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
+    if (stopGameJob) return stopGameJob;
+    stopGeneration++;
+    launched?.abort(new Error('Запуск отменён.'));
+    stopGameJob = stopDayz(directory).then(stopped => {
+      restoreDisplay();
+      return stopped;
+    }).finally(() => { stopGameJob = undefined; });
+    return stopGameJob;
+  });
   handle('resolve-direct', resolveDirect);
   handle('launch', async (address, picked) => {
     const target = address ? { ip: address.ip, port: address.port } : null;
     if (target) endpoint(target.ip, target.port);
-    return launchGame(target, picked, address?.password ?? '');
+    return launchGame(() => ({ server: target, mods: picked }), address?.password ?? '');
   });
 
   window.once('ready-to-show', () => window.show());
@@ -541,6 +745,8 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => app.quit());
+process.once('exit', restoreDisplay);
 app.on('will-quit', () => {
+  restoreDisplay();
   if (!refresh && !modRequests.size) steam?.close();
 });

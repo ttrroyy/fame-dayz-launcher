@@ -30,14 +30,20 @@ select {
 }
 @supports (appearance: base-select) {
   select, select::picker(select) { appearance: base-select; }
-  select { background-image: none; padding-right: 8px; }
-  select::picker-icon { color: #c5c5ca; }
+  select { display: flex; align-items: center; gap: 6px; height: 31px; padding: 0 10px 0 8px; background-image: none; }
+  select::picker-icon {
+    content: ""; flex: none; width: 6px; height: 6px; margin: -3px 0 0 auto;
+    border: solid #c5c5ca; border-width: 0 1px 1px 0; transform: rotate(45deg);
+  }
   select::picker(select) {
     max-height: 260px; padding: 3px; border: 1px solid var(--edge); border-radius: 5px;
     color: var(--ink); background: var(--panel); scrollbar-color: #65656f var(--panel);
   }
-  select option { min-height: 26px; padding: 3px 6px; border-radius: 3px; }
-  select option:is(:checked, :hover, :focus-visible) { color: #141416; background: #e0e0e4; }
+  select option { display: flex; align-items: center; min-height: 27px; padding: 3px 8px; border-radius: 3px; }
+  select option::checkmark { display: none; }
+  select option:is(:hover, :focus-visible):not(:checked) { background: #343438; }
+  select option:focus-visible { outline: 1px solid #797980; outline-offset: -1px; }
+  select option:checked { color: #141416; background: #f0f0f1; }
 }
 input[type="checkbox"] {
   appearance: none; display: inline-grid; place-items: center; padding: 0; width: 14px; height: 14px;
@@ -63,6 +69,7 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .window-button.close:hover { background: #48484b; }
 .top-button { gap: 8px; height: 31px; padding: 0 10px; color: #e1e1e6; line-height: 1; }
 .top-button .icon { color: #aeb0ba; }
+.top-button > .icon, #language-current > :is(.flag, .icon), .language-menu .flag { position: relative; top: -1px; }
 #language { position: relative; align-self: center; }
 #language summary { height: 31px; padding: 0 10px; display: grid; grid-template-columns: 18px auto 16px; align-items: center; gap: 8px; cursor: pointer; list-style: none; border-radius: 4px; line-height: 1; }
 #language summary:hover { background: var(--panel); }
@@ -119,6 +126,13 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .checks { display: grid; gap: 8px; padding: 9px 0; }
 .checks label { display: flex; justify-content: flex-start; align-items: center; gap: 7px; }
 .filter-actions { display: grid; gap: 6px; margin-top: 9px; }
+.mod-actions { gap: 8px; margin-top: 4px; }
+.mod-action-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.mod-action-group + .mod-action-group { border-top: 1px solid var(--edge); padding-top: 8px; }
+.mod-action-group button {
+  min-height: 34px; padding: 0 10px; line-height: 1.2; text-align: left;
+}
+.mod-action-group button:disabled { opacity: 1; color: #77777e; }
 .primary { background: #d2d2d6; color: #141416; border-color: transparent; font-weight: 650; }
 .primary:hover:not(:disabled) { background: #f4f4f5; }
 .list { display: flex; flex-direction: column; }
@@ -197,6 +211,7 @@ td.row-actions { padding-inline: 3px; white-space: nowrap; text-align: center; }
 #server-copy-status:empty, #copy-status:empty { display: none; }
 .launch-bar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 9px; padding: 8px 13px; border-top: 1px solid var(--edge); background: var(--rail); }
 .launch-feedback { margin-right: auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#stop-dayz { flex: none; }
 #launch-status { color: var(--ink); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #launch-log { position: relative; flex-shrink: 0; }
 #launch-log summary { cursor: pointer; color: var(--muted); }
@@ -218,6 +233,32 @@ dialog form { display: grid; gap: 12px; }
 .setting-block + .setting-block { border-top: 1px solid var(--edge); }
 .setting-block > input { width: 100%; }
 .setting-options { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 2px; }
+.setting-options label { align-items: flex-start; line-height: 18px; }
+.setting-options input[type="checkbox"] { margin-top: 1px; }
+.option-check { display: flex; align-items: center; gap: 7px; }
+.video-settings fieldset {
+  border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-width: 0;
+}
+.video-settings fieldset:disabled { opacity: .45; }
+.video-settings fieldset label { display: grid; gap: 5px; min-width: 0; }
+#crosshair-page { height: 100%; overflow: auto; }
+.crosshair-editor {
+  max-width: 840px; display: grid; grid-template-columns: minmax(190px, 1fr) minmax(230px, 1fr);
+  gap: 18px; padding: 18px; margin: 0 auto;
+}
+.crosshair-preview {
+  min-height: 230px; display: grid; place-items: center; border: 1px solid var(--edge); border-radius: 5px;
+  background: radial-gradient(ellipse at center, #424247 0, #26262a 65%, #202024 100%);
+}
+.crosshair-preview svg { width: 128px; height: 128px; }
+.crosshair-fields { display: grid; align-content: start; gap: 8px; }
+.crosshair-fields label { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(100px, 1.35fr); align-items: center; gap: 8px; }
+.crosshair-fields input { min-width: 0; }
+.crosshair-fields input[type="range"] { padding: 0; accent-color: #d7d7dd; }
+.crosshair-fields input[type="color"] { width: 48px; padding: 3px; }
+.crosshair-fields > button { justify-self: end; min-width: 125px; }
+.crosshair-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#crosshair-status:empty { display: none; }
 .path-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .path-picker input { min-width: 0; }
 .profile-field { position: relative; }
@@ -228,9 +269,10 @@ dialog form { display: grid; gap: 12px; }
 .profile-glyph { position: relative; color: transparent; }
 .profile-glyph img { position: absolute; left: 50%; top: 50%; width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.threads-row input { width: 65px; }
-.setting-actions { grid-template-columns: 1fr 1fr; }
-.setting-actions button { min-height: 35px; line-height: 1.18; }
+.threads-row input { width: 58px; text-align: center; appearance: textfield; }
+.threads-row input::-webkit-inner-spin-button,
+.threads-row input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+#profile-controls-status:empty { display: none; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 15px 0; }
 #update-status { margin-bottom: 12px; }
 #update-status:empty { display: none; }

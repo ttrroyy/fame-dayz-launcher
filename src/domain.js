@@ -163,12 +163,15 @@ function launchArguments(server, modPaths, password, options = { splash: true })
   if (server) args.push('-connect=' + server.ip, '-port=' + server.port);
   if (options.splash) args.push('-nosplash');
   if (options.pause) args.push('-nopause');
-  if (options.windowed) args.push('-window');
+  if (!options.video?.enabled && options.windowed) args.push('-window');
   if (options.noBenchmark) args.push('-nobenchmark');
   if (options.scriptDebug) args.push('-scriptDebug=true');
   if (options.profile && !/["\r\n\0]/u.test(options.profile)) args.push('-name=' + options.profile);
   if (password) args.push('-password=' + password);
-  if (options.parameters) args.push(...launchParameters(options.parameters));
+  if (options.parameters) {
+    const extra = launchParameters(options.parameters);
+    args.push(...(options.video?.enabled ? extra.filter(arg => !/^-(?:window|fullscreen|x|y)(?:=|$)/iu.test(arg)) : extra));
+  }
   if (modPaths.length) args.push('-mod=' + modPaths.join(';'));
   return args;
 }

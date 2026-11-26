@@ -1,5 +1,100 @@
 const changelog = [
   {
+    version: '0.4.3',
+    changes: [
+      ['Фикс BattlEye восстанавливает проверенные файлы DayZ перед запуском.',
+        'BattlEye repair restores verified DayZ files before launch.',
+        'Відновлення BattlEye відновлює перевірені файли DayZ перед запуском.'],
+    ],
+  },
+  {
+    version: '0.4.2',
+    changes: [
+      ['Кнопка «Закрыть DayZ» останавливает игру и отменяет ожидающий запуск.',
+        'Close DayZ stops the game and cancels a pending launch.',
+        'Кнопка «Закрити DayZ» зупиняє гру й скасовує запуск, який ще триває.'],
+      ['Журнал показывает этапы без названия сервера и закрывается по клику вне него.',
+        'The launch log shows stages without server names and closes when clicked outside.',
+        'Журнал показує етапи без назви сервера й закривається після натискання поза ним.'],
+      ['Безрамочное окно подгоняется после того, как DayZ начинает отвечать.',
+        'Borderless resizing waits for a responsive DayZ window.',
+        'Безрамкове вікно підлаштовується, коли DayZ починає відповідати.'],
+      ['Компактный прицел dayz с тонкими короткими штрихами.',
+        'Compact dayz crosshair with short, thin arms.',
+        'Компактний приціл dayz із короткими тонкими штрихами.'],
+    ],
+  },
+  {
+    version: '0.4.1',
+    changes: [
+      ['После сохранения окно настроек остаётся открытым.',
+        'The settings window stays open after saving.',
+        'Вікно налаштувань залишається відкритим після збереження.'],
+    ],
+  },
+  {
+    version: '0.4.0',
+    changes: [
+      ['Редактор прицела и простой оверлей для активного окна DayZ.',
+        'Crosshair editor and desktop overlay for the active DayZ window.',
+        'Редактор прицілу й оверлей для активного вікна DayZ.'],
+      ['Переопределение режима вывода и разрешения DayZ из списка Windows.',
+        'Override DayZ display mode and resolution using the Windows mode list.',
+        'Перевизначення режиму відображення й роздільної здатності DayZ зі списку Windows.'],
+    ],
+  },
+  {
+    version: '0.3.10',
+    changes: [
+      ['Значки и флаги в верхней панели выровнены по подписям.',
+        'Title bar icons and flags align with their labels.',
+        'Значки й прапорці у верхній панелі вирівняно за підписами.'],
+    ],
+  },
+  {
+    version: '0.3.9',
+    changes: [
+      ['Повторный запуск открывает уже работающее окно FDZL.',
+        'Starting FDZL again brings the existing window to the foreground.',
+        'Повторний запуск відкриває вже активне вікно FDZL.'],
+      ['Галочки в настройках выровнены по первой строке текста.',
+        'Settings checkboxes align with the first line of each label.',
+        'Прапорці в налаштуваннях вирівняно за першим рядком підпису.'],
+    ],
+  },
+  {
+    version: '0.3.8',
+    changes: [
+      ['Настройки Q/E и сглаживания мыши перенесены в общий список галочек.',
+        'Q/E and mouse smoothing are now in the main checkbox grid.',
+        'Налаштування Q/E та згладжування миші перенесено до загального списку прапорців.'],
+    ],
+  },
+  {
+    version: '0.3.7',
+    changes: [
+      ['Настройки читают профиль DayZ и позволяют переключать наклоны на Q/E и сглаживание мыши.',
+        'Settings read the DayZ profile and can switch Q/E leaning and mouse smoothing.',
+        'Налаштування читають профіль DayZ і дають змогу перемикати нахили на Q/E та згладжування миші.'],
+    ],
+  },
+  {
+    version: '0.3.6',
+    changes: [
+      ['Выравнивание панели модов и более плавная прокрутка при загрузке серверов.',
+        'Aligned mod controls and smoother scrolling while the server list loads.',
+        'Вирівняно кнопки модів і покращено плавність прокручування під час завантаження серверів.'],
+    ],
+  },
+  {
+    version: '0.3.5',
+    changes: [
+      ['Фильтры выровнены, действия с модами сгруппированы, добавлен выбор всех установленных модов.',
+        'Filters align with their labels, mod actions are grouped, and all installed mods can be selected together.',
+        'Фільтри вирівняно, дії з модами згруповано й додано вибір усіх установлених модів.'],
+    ],
+  },
+  {
     version: '0.3.4',
     changes: [
       ['Три действия для прямого подключения, запуск без модов и журнал с проверкой процесса DayZ.',
