@@ -18,6 +18,7 @@ const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
 const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
+const restoreShaders = require('./shaders-repair');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
 const country = require('./country');
@@ -240,7 +241,7 @@ async function reshadeState(dir) {
   return 'none';
 }
 
-async function applyReshadeFix(enabled) {
+async function applyReshadeFix(enabled, signal) {
   if (!directory) return;
   const d3d = path.join(directory, 'd3d11.dll');
   const dxgi = path.join(directory, 'dxgi.dll');
@@ -248,6 +249,8 @@ async function applyReshadeFix(enabled) {
   const hasDxgi = await stat(dxgi).catch(() => null);
   if (enabled) {
     if (!hasD3d?.isFile() && hasDxgi?.isFile()) await rename(dxgi, d3d);
+    const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
+    await restoreShaders(directory, path.join(resources, 'fix', 'Shaders.zip'), signal);
   } else if (hasD3d?.isFile() && !hasDxgi?.isFile()) {
     await rename(d3d, dxgi);
   }
@@ -302,13 +305,15 @@ async function startGame(server, modIds, password, signal) {
   if (launchOptions.repairBattleye) {
     launchProgress('repairingBattleye');
     const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
-    await restoreBattleye(directory, path.join(resources, 'BattlEye', 'BattlEye.zip'), signal, async () => {
+    await restoreBattleye(directory, path.join(resources, 'fix', 'BattlEye.zip'), signal, async () => {
       if (await dayzIsRunning() || await dayzIsRunning(true)) throw new Error('DayZ уже запущена.');
     });
     launchProgress('battleyeRestored');
   }
   if (launchOptions.repairBattleye) {
-    await applyReshadeFix(launchOptions.reshadeFix);
+    if (launchOptions.reshadeFix) launchProgress('reshadeFixing');
+    await applyReshadeFix(launchOptions.reshadeFix, signal);
+    if (launchOptions.reshadeFix) launchProgress('reshadeFixed');
   }
   const video = launchOptions.video;
   let restoreConfig;
@@ -569,7 +574,7 @@ app.whenReady().then(async () => {
       options?.dayzControls, () => writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8'));
     launchOptions = nextOptions;
     directory = normalized;
-    await applyReshadeFix(nextOptions.reshadeFix).catch(error => console.warn('FDZL reshade:', error.message));
+    await applyReshadeFix(nextOptions.reshadeFix, { throwIfAborted() {} }).catch(error => console.warn('FDZL reshade:', error.message));
     configureOverlay();
     return { directory, launchOptions };
   });

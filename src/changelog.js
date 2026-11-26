@@ -11,6 +11,9 @@ const changelog = [
       ['Галка «Фикс Reshade» сохраняется, а dxgi.dll переименовывается сразу при сохранении настроек.',
         'The Reshade fix checkbox persists, and dxgi.dll is renamed as soon as settings are saved.',
         'Прапорець «Фікс Reshade» зберігається, а dxgi.dll переіменовується одразу після збереження налаштувань.'],
+      ['Фикс Reshade подменяет папку reshade-shaders/Shaders проверенными шейдерами из архива.',
+        'The Reshade fix replaces reshade-shaders/Shaders with verified shaders from the bundled archive.',
+        'Фікс Reshade замінює папку reshade-shaders/Shaders перевіреними шейдерами з архіву.'],
     ],
   },
   {

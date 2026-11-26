@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --test",
     "start": "electron .",
-    "package": "electron-packager . FDZL --platform=win32 --arch=x64 --out=dist --overwrite --icon=src/fdzl.ico --ignore=^/test --ignore=^/dist --ignore=^/BattlEye --extra-resource=BattlEye",
+    "package": "electron-packager . FDZL --platform=win32 --arch=x64 --out=dist --overwrite --icon=src/fdzl.ico --ignore=^/test --ignore=^/dist --ignore=^/fix --extra-resource=fix",
     "installer": "electron-builder --win nsis --x64 --prepackaged dist/FDZL-win32-x64 --publish never"
   },
   "repository": {
