@@ -302,7 +302,7 @@ async function startGame(server, modIds, password, signal) {
   if (launchOptions.repairBattleye) {
     launchProgress('repairingBattleye');
     const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
-    await restoreBattleye(directory, path.join(resources, 'BattleEye', 'BattlEye.zip'), signal, async () => {
+    await restoreBattleye(directory, path.join(resources, 'BattlEye', 'BattlEye.zip'), signal, async () => {
       if (await dayzIsRunning() || await dayzIsRunning(true)) throw new Error('DayZ уже запущена.');
     });
     launchProgress('battleyeRestored');
