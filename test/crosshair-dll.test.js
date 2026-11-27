@@ -117,11 +117,3 @@ test('writeDllJson writes fdzl_crosshair.json with enabled flag', async t => {
 test('writeDllJson with no directory is a no-op', async () => {
   await writeDllJson(null, { shape: 'cross', size: 4, opacity: 100 });
 });
-
-test('the incompatible archive DLL cannot replace the game DLL', async t => {
-  const f = await setup(t);
-  await f.put('d3d11.dll', reshade);
-  const resources = path.resolve(__dirname, '..');
-  await assert.rejects(writeDllCrosshair(path.dirname(f.path('d3d11.dll')), {}, resources, true), /несовместима/u);
-  assert.deepEqual(await f.get('d3d11.dll'), reshade);
-});

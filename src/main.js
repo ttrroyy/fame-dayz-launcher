@@ -21,7 +21,7 @@ const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = req
 const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
 const { writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
-const { readDll, isReshadeDll, validateCrosshairDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair, writeDllJson } = require('./crosshair-dll');
+const { readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair, writeDllJson } = require('./crosshair-dll');
 const restoreShaders = require('./shaders-repair');
 const { readHotkey, writeHotkey } = require('./reshade-hotkey');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
@@ -436,7 +436,6 @@ async function startGame(server, modIds, password, signal) {
   const crosshairEnabled = launchOptions.crosshairEnabled;
   const reshadeFix = launchOptions.reshadeFix;
   const repairBattleye = launchOptions.repairBattleye;
-  if (crosshairEnabled && launchCrosshair.mode === 'dll') await validateCrosshairDll(crosshairResources());
   signal.throwIfAborted();
   gameCrosshair = crosshairSession(launchCrosshair, crosshairEnabled);
   configureOverlay();

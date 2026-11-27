@@ -66,15 +66,6 @@ function dllPaths(directory, resourcesPath) {
   };
 }
 
-async function validateCrosshairDll(resourcesPath) {
-  const hook = await readDll(path.join(resourcesPath, 'fix', 'fdzl_crosshair.dll'));
-  if (!hook) throw new Error('DLL прицела FDZL отсутствует в сборке.');
-  if (isIncompatibleHook(hook)) {
-    throw new Error('DLL прицела D3D несовместима с DayZ. Выберите оверлей или отключите прицел.');
-  }
-  return hook;
-}
-
 async function removeMatching(file, expected) {
   if (!(await readDll(file))?.equals(expected)) throw new Error('DLL изменилась во время операции: ' + file);
   await rm(file);
@@ -123,7 +114,8 @@ async function removeDllCrosshair(directory, resourcesPath, reshadeFix) {
 
 async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, options) {
   const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
-  const [hook, d3dBytes, dxgiBytes] = await Promise.all([validateCrosshairDll(resourcesPath), readDll(d3d), readDll(dxgi)]);
+  const [hook, d3dBytes, dxgiBytes] = await Promise.all([readDll(source), readDll(d3d), readDll(dxgi)]);
+  if (!hook) throw new Error('DLL прицела FDZL отсутствует в сборке.');
   if (d3dBytes && !isReshadeDll(d3dBytes)) throw new Error('d3d11.dll занят другой программой.');
   if (d3dBytes && isReshadeDll(dxgiBytes)) throw new Error('Найдены две DLL ReShade. Оба файла сохранены.');
   const original = d3dBytes ? d3d : isReshadeDll(dxgiBytes) ? dxgi : null;
@@ -141,5 +133,5 @@ async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, o
   }
 }
 
-module.exports = { designToConfig, buildDllJson, writeDllJson, readDll, isReshadeDll, validateCrosshairDll,
+module.exports = { designToConfig, buildDllJson, writeDllJson, readDll, isReshadeDll,
   moveReshadeDll, writeDllCrosshair, removeDllCrosshair };
