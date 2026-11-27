@@ -1,5 +1,6 @@
-const { mkdir, writeFile, rm } = require('node:fs/promises');
+const { mkdir, readFile, rm } = require('node:fs/promises');
 const path = require('node:path');
+const { replaceCrosshairFile } = require('./crosshair-session');
 
 function hexToRgb(hex) {
   const match = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/iu.exec(hex);
@@ -7,7 +8,7 @@ function hexToRgb(hex) {
   return [parseInt(match[1], 16) / 255, parseInt(match[2], 16) / 255, parseInt(match[3], 16) / 255];
 }
 
-function generateShader(design) {
+function generateShader(design, enabled = true) {
   const { shape, size, gap, thickness, stretch, color, opacity, outline } = design;
   const [r, g, b] = hexToRgb(color);
   const shapeNum = shape === 'cross' ? 0 : shape === 'dot' ? 1 : 2;
@@ -30,7 +31,7 @@ namespace ReShade {
 #define XHAIR_R ${r.toFixed(4)}
 #define XHAIR_G ${g.toFixed(4)}
 #define XHAIR_B ${b.toFixed(4)}
-#define XHAIR_OPACITY ${(opacity / 100).toFixed(4)}
+#define XHAIR_OPACITY ${(enabled ? opacity / 100 : 0).toFixed(4)}
 #define XHAIR_OUTLINE ${outline ? 1 : 0}
 
 #define XHAIR_LEN_X (XHAIR_SIZE * XHAIR_STRETCH / 100.0 + XHAIR_GAP)
@@ -97,18 +98,36 @@ technique fdzlCrosshair {
 `;
 }
 
-async function writeReshadeCrosshair(directory, design) {
+async function writeReshadeCrosshair(directory, design, enabled = true) {
   if (!directory) return;
   const reshadeDir = path.join(directory, 'reshade-shaders');
   await mkdir(reshadeDir, { recursive: true });
   const target = path.join(reshadeDir, 'fdzl_xhair.fx');
-  await writeFile(target, generateShader(design), 'utf8');
+  const original = await readFile(target, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (original !== undefined && !isCrosshairShader(original)) throw new Error('Не удалось распознать эффект прицела FDZL.');
+  await replaceCrosshairFile(target, generateShader(design, enabled));
+}
+
+function isCrosshairShader(source) {
+  return /^\/\*\*\r?\n \* FDZL Crosshair - ReShade Shader\r?\n/u.test(source);
+}
+
+async function updateReshadeCrosshair(directory, design, enabled) {
+  const target = path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx');
+  const original = await readFile(target, 'utf8');
+  if (!isCrosshairShader(original)) {
+    throw new Error('Не удалось распознать эффект прицела FDZL.');
+  }
+  await replaceCrosshairFile(target, generateShader(design, enabled));
 }
 
 async function removeReshadeCrosshair(directory) {
   if (!directory) return;
   const target = path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx');
-  await rm(target, { force: true }).catch(() => {});
+  const original = await readFile(target, 'utf8').catch(() => '');
+  if (isCrosshairShader(original)) await rm(target, { force: true }).catch(() => {});
 }
 
-module.exports = { generateShader, writeReshadeCrosshair, removeReshadeCrosshair };
+module.exports = { generateShader, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair };

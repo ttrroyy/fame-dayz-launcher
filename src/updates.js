@@ -41,6 +41,7 @@ function releaseUpdate(release, current, distribution) {
     current: currentParts ? displayVersion(currentParts) : current,
     latest: valid ? displayVersion(latestParts) : null,
     available,
+    notes: valid && typeof release.body === 'string' ? release.body.trim() : '',
     downloadUrl: asset ? releasesUrl + '/download/' + encodeURIComponent(tag) + '/' + encodeURIComponent(asset.name) : null,
   };
 }

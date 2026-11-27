@@ -9,7 +9,6 @@
   <link rel="stylesheet" href="style.css">
   <script src="i18n.js" defer></script>
   <script src="data/emoji-shortcodes.js" defer></script>
-  <script src="changelog.js" defer></script>
   <script src="crosshair.js" defer></script>
   <script src="renderer.js" defer></script>
 </head>
@@ -18,7 +17,7 @@
     <div class="brand"><span id="status" role="status">FDZL</span></div>
     <div class="window-actions">
       <details id="language">
-        <summary id="language-current" data-title="language"><span class="flag flag-ru" aria-hidden="true"></span><span id="language-name">Русский</span><span class="icon" data-icon="chevron" aria-hidden="true"></span></summary>
+        <summary id="language-current" data-title="language"><span class="flag flag-ru" aria-hidden="true"></span><span id="language-name">Русский</span><svg class="disclosure-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg></summary>
         <div class="language-menu">
           <button data-lang="ru" lang="ru"><span class="flag flag-ru" aria-hidden="true"></span> Русский</button>
           <button data-lang="en" lang="en"><span class="flag flag-en" aria-hidden="true"></span> English</button>
@@ -129,11 +128,12 @@
       <div class="crosshair-editor">
         <div id="crosshair-preview" class="crosshair-preview" aria-hidden="true"></div>
         <div class="crosshair-fields">
-          <label><span data-text="crosshairMode"></span><select id="crosshair-mode">
+          <label><span data-text="crosshairMode"></span><select id="crosshair-mode" aria-describedby="crosshair-mode-lock" disabled>
             <option value="overlay" data-text="crosshairModeOverlay"></option>
             <option value="reshade" data-text="crosshairModeReshade" disabled></option>
             <option value="dll" data-text="crosshairModeDll"></option>
           </select></label>
+          <p id="crosshair-mode-lock" class="muted" data-text="crosshairModeLocked" hidden></p>
           <label><span data-text="crosshairPreset"></span><select id="crosshair-preset">
             <option value="" data-text="crosshairCustom"></option>
             <option value="classic" data-text="crosshairClassic"></option>
@@ -181,9 +181,9 @@
     <div class="launch-feedback">
       <time id="launch-time" aria-hidden="true"></time>
       <span id="launch-status" role="status"></span>
-      <details id="launch-log">
-        <summary data-text="launchLog"></summary>
-        <div class="launch-log-panel">
+      <details id="launch-log" class="launch-disclosure" name="launch-popover">
+        <summary><svg class="disclosure-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg><span data-text="launchLog"></span></summary>
+        <div class="launch-popover launch-log-panel">
           <button type="button" id="clear-launch-log" data-text="clearLaunchLog" disabled></button>
           <p id="launch-log-empty" data-text="launchLogEmpty"></p>
           <ol id="launch-entries"></ol>
@@ -191,18 +191,16 @@
       </details>
     </div>
     <button type="button" id="cancel-join" data-text="cancel" hidden></button>
-    <button type="button" id="picked-mod-count" aria-haspopup="dialog" aria-controls="picked-mods-dialog"></button>
+    <details id="picked-mods" class="launch-disclosure" name="launch-popover">
+      <summary id="picked-mod-count"><svg class="disclosure-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg><span id="picked-mod-label"></span></summary>
+      <div class="launch-popover">
+        <p id="picked-mods-status" role="status"></p>
+        <ul id="picked-mods-list"></ul>
+      </div>
+    </details>
     <button type="button" id="direct-open" data-text="directConnect"></button>
     <button type="button" id="launch-picked" class="primary" data-text="launchPicked"></button>
   </footer>
-  <dialog id="picked-mods-dialog" aria-labelledby="picked-mods-title">
-    <div class="dialog-head">
-      <button type="button" data-close="picked-mods-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button>
-      <h2 id="picked-mods-title" data-text="pickedModsTitle"></h2>
-    </div>
-    <p id="picked-mods-status" role="status"></p>
-    <ul id="picked-mods-list"></ul>
-  </dialog>
   <dialog id="server-dialog" class="drawer" aria-labelledby="server-name">
     <div class="dialog-head"><button type="button" data-close="server-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 data-text="server"></h2></div>
     <section id="selection">
@@ -236,7 +234,10 @@
       <button type="button" id="open-releases" data-text="releasePage"></button>
     </div>
     <p id="update-status" role="status"></p>
-    <div id="release-history"></div>
+    <section id="release-notes" hidden>
+      <h3 id="release-version"></h3>
+      <p id="release-body"></p>
+    </section>
   </dialog>
   <dialog id="direct-dialog" aria-labelledby="direct-title">
     <form id="direct-form">

@@ -120,6 +120,7 @@ test('direct ping decodes a DayZ reply separately from its query port', () => {
 test('updates match the distribution and accept both 0.1 and 0.1.0 release tags', () => {
   const release = {
     tag_name: 'v0.1.1',
+    body: '  Notes from GitHub\n\n- New feature\n',
     assets: [
       { name: 'FDZL-0.1.1-setup-x64.exe', browser_download_url: 'https://example.org/wrong.exe' },
       { name: 'FDZL-0.1.1-portable-win-x64.zip' },
@@ -131,6 +132,11 @@ test('updates match the distribution and accept both 0.1 and 0.1.0 release tags'
   assert.equal(portable.available, true);
   assert.equal(portable.downloadUrl, 'https://github.com/ttrroyy/fame-dayz-launcher/releases/download/v0.1.1/FDZL-0.1.1-portable-win-x64.zip');
   assert.equal(setup.downloadUrl, 'https://github.com/ttrroyy/fame-dayz-launcher/releases/download/v0.1.1/FDZL-0.1.1-setup-x64.exe');
+  assert.equal(setup.notes, 'Notes from GitHub\n\n- New feature');
+  assert.equal(releaseUpdate({ ...release, tag_name: 'v0.1' }, '0.1.0', 'portable').notes, setup.notes);
+  assert.equal(releaseUpdate({ ...release, draft: true }, '0.1', 'setup').notes, '');
+  assert.equal(releaseUpdate({ ...release, prerelease: true }, '0.1', 'setup').notes, '');
+  assert.equal(releaseUpdate(null, '0.1', 'portable').notes, '');
   assert.equal(releaseUpdate({ ...release, assets: release.assets.slice(0, 1) }, '0.1', 'portable').downloadUrl, null);
   assert.equal(releaseUpdate({ ...release, tag_name: 'v0.1' }, '0.1.0', 'portable').available, false);
   assert.equal(releaseUpdate({ ...release, prerelease: true }, '0.1', 'setup').latest, null);

@@ -52,6 +52,8 @@ let displayModes = [];
 let updateResult;
 let checkingUpdates = false;
 let refreshing = false;
+let catalogPartial = false;
+let steamReadyDuringRefresh = false;
 let catalogCycle = 0;
 let catalogError;
 let catalogLoaded = false;
@@ -115,6 +117,7 @@ function tr(key, ...values) {
 
 function readable(error) {
   const message = error?.message || '';
+  if (message === strings.crosshairModeLocked[0]) return tr('crosshairModeLocked');
   if (message === 'DayZ уже запущена.') return tr('dayzRunning');
   if (message === 'DayZ уже запускается.') return tr('dayzLaunching');
   if (message === 'DayZ завершает работу.') return tr('dayzClosing');
@@ -310,7 +313,7 @@ function renderServerStatus() {
   label('status', tr('playerCountTitle', fmt(players)));
   label('range', tr('serverCount', fmt(visibleRows.length)));
   label('server-counts', [
-    refreshing ? tr('updating') : catalogError ? tr('offlineCatalog') : '',
+    refreshing ? tr('updating') : catalogError ? tr('offlineCatalog') : catalogPartial ? tr('partialCatalog') : '',
     tr('counts', fmt(official), fmt(rows.length - official)),
   ].filter(Boolean).join(' · '));
   show('empty', !visibleRows.length);
@@ -461,8 +464,8 @@ api.onWorkshopProgress((id, progress) => {
 });
 
 function showPickedCount() {
-  label('picked-mod-count', tr('pickedCount', fmt(pickedMods.size)));
-  if ($('picked-mods-dialog').open) renderPickedMods();
+  label('picked-mod-label', tr('pickedCount', fmt(pickedMods.size)));
+  if ($('picked-mods').open) renderPickedMods();
   $('launch-picked').disabled = joining;
   $('launch-picked').setAttribute('aria-disabled', String(joining || stoppingGame));
   $('mods-pick-all').disabled = libraryBusy || changingSubscriptions ||
@@ -489,9 +492,9 @@ function renderPickedMods() {
   label('picked-mods-status', !entries.length ? tr('noPickedMods') : libraryBusy ? tr('checkingMods') : '');
 }
 
-$('picked-mod-count').onclick = () => {
+$('picked-mods').ontoggle = () => {
+  if (!$('picked-mods').open) return;
   renderPickedMods();
-  $('picked-mods-dialog').showModal();
   if (pickedMods.size && !library.length) loadLibrary();
 };
 
@@ -859,9 +862,12 @@ async function refresh() {
   catalogError = null;
   $('refresh').disabled = true;
   renderServerStatus();
+  let steamAvailable;
   try {
     const result = await api.catalog();
+    steamAvailable = result.steamAvailable;
     catalogLoaded = true;
+    catalogPartial = result.partial;
     queueCatalogRows(result.rows);
   } catch (error) {
     catalogError = error;
@@ -869,6 +875,9 @@ async function refresh() {
     refreshing = false;
     $('refresh').disabled = false;
     renderServerStatus();
+    const retry = steamReadyDuringRefresh && steamAvailable !== true;
+    steamReadyDuringRefresh = false;
+    if (retry) refresh();
   }
 }
 
@@ -1128,6 +1137,8 @@ const reshadeMode = $('crosshair-mode').querySelector('[value="reshade"]');
 const d3dMode = $('crosshair-mode').querySelector('[value="dll"]');
 let savedCrosshair;
 let savingCrosshair = false;
+let checkingCrosshairMode = false;
+let crosshairModeLocked = true;
 const crosshairValues = [...document.querySelectorAll('[data-crosshair-value]')];
 const crosshairGroups = [...document.querySelectorAll(
   '[data-crosshair-cross], [data-crosshair-stroke], [data-crosshair-unlinked], [data-crosshair-outline]')];
@@ -1168,6 +1179,18 @@ function syncCrosshairMode() {
   if (savedCrosshair) savedCrosshair = FDZLCrosshair.availableDesign(savedCrosshair, options.reshadeFix);
   showCrosshairDesign(FDZLCrosshair.availableDesign(crosshairDesign, options.reshadeFix));
 }
+async function updateCrosshairModeLock() {
+  if (checkingCrosshairMode) return;
+  checkingCrosshairMode = true;
+  try { crosshairModeLocked = await api.crosshairModeLocked(); }
+  catch { crosshairModeLocked = true; }
+  finally { checkingCrosshairMode = false; }
+  $('crosshair-mode').disabled = crosshairModeLocked;
+  show('crosshair-mode-lock', crosshairModeLocked);
+  if (crosshairModeLocked && savedCrosshair && crosshairDesign.mode !== savedCrosshair.mode) {
+    showCrosshairDesign({ ...crosshairDesign, mode: savedCrosshair.mode });
+  }
+}
 for (const field of crosshairFields) field.addEventListener('input', () => {
   const value = field.type === 'checkbox' ? field.checked : field.type === 'range' ? field.valueAsNumber : field.value;
   showCrosshairDesign({ ...crosshairDesign, [field.dataset.crosshair]: value });
@@ -1176,6 +1199,7 @@ $('crosshair-preset').onchange = event => {
   if (event.target.value) showCrosshairDesign({ ...FDZLCrosshair.presets[event.target.value], mode: crosshairDesign.mode });
 };
 $('crosshair-mode').onchange = event => {
+  if (crosshairModeLocked) return showCrosshairDesign(crosshairDesign);
   showCrosshairDesign(FDZLCrosshair.availableDesign({ ...crosshairDesign, mode: event.target.value }, options.reshadeFix));
 };
 $('save-crosshair').onclick = async () => {
@@ -1186,7 +1210,9 @@ $('save-crosshair').onclick = async () => {
   settingsChanged();
   setStatus('crosshair-status', '');
   try {
-    savedCrosshair = await api.setCrosshair(submitted);
+    const result = await api.setCrosshair(submitted);
+    savedCrosshair = result.design;
+    if (result.notice) setStatus('crosshair-status', tr(result.notice));
     if (crosshairDesign === submitted) crosshairDesign = savedCrosshair;
   } catch (error) {
     setStatus('crosshair-status', readable(error));
@@ -1201,22 +1227,17 @@ api.crosshair().then(design => {
   savedCrosshair = FDZLCrosshair.normalize(design);
   showCrosshairDesign(savedCrosshair);
 }).catch(error => setStatus('crosshair-status', readable(error)));
+window.addEventListener('focus', () => {
+  if (tab === 'crosshair') updateCrosshairModeLock();
+});
+setInterval(() => {
+  if (tab === 'crosshair' && !document.hidden) updateCrosshairModeLock();
+}, 1000);
 
 function renderUpdates() {
-  const history = $('release-history');
-  history.replaceChildren(...changelog.map(entry => {
-    const article = document.createElement('article');
-    const title = document.createElement('h3');
-    title.textContent = 'FDZL ' + entry.version;
-    const list = document.createElement('ul');
-    for (const change of entry.changes) {
-      const row = document.createElement('li');
-      row.textContent = change[langs.indexOf(language)];
-      list.append(row);
-    }
-    article.append(title, list);
-    return article;
-  }));
+  show('release-notes', Boolean(updateResult?.notes));
+  label('release-version', 'FDZL ' + (updateResult?.latest || ''));
+  label('release-body', updateResult?.notes || '');
   label('update-status', checkingUpdates ? tr('updatesWorking') : !updateResult ? '' : !updateResult.latest ?
     tr('updateUnavailable') : updateResult.available ? tr('updateAvailable', updateResult.latest) :
       tr('latestVersion', updateResult.current));
@@ -1238,11 +1259,16 @@ for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListene
 document.addEventListener('pointerdown', event => {
   if (!$('language').contains(event.target)) $('language').open = false;
   if (!$('launch-log').contains(event.target) && !$('stop-dayz').contains(event.target)) $('launch-log').open = false;
+  if (!$('picked-mods').contains(event.target)) $('picked-mods').open = false;
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('language').open) {
     $('language').open = false;
     $('language-current').focus();
+  }
+  if (event.key === 'Escape' && $('picked-mods').open) {
+    $('picked-mods').open = false;
+    $('picked-mod-count').focus();
   }
 });
 for (const control of document.querySelectorAll('[data-lang]')) control.onclick = () => setLanguage(control.dataset.lang);
@@ -1261,6 +1287,7 @@ for (const control of document.querySelectorAll('[data-tab]')) control.onclick =
   show('server-page', serverTab());
   show('mods-page', tab === 'mods');
   show('crosshair-page', tab === 'crosshair');
+  if (tab === 'crosshair') updateCrosshairModeLock();
   if (tab === 'mods' && library.length) updateLibrary();
   else if (serverTab()) { restoreFilters(); resetScrollAndFilter(); }
   tabAnimation?.cancel();
@@ -1304,7 +1331,10 @@ $('mod-reset').onclick = () => {
   $('mod-search').oninput();
 };
 $('settings').onclick = openSettings;
-$('updates').onclick = () => $('updates-dialog').showModal();
+$('updates').onclick = () => {
+  $('updates-dialog').showModal();
+  $('check-updates').click();
+};
 $('open-releases').onclick = () => api.openReleases().catch(error => label('update-status', readable(error)));
 $('download-update').onclick = () => api.downloadUpdate().catch(error => label('update-status', readable(error)));
 $('check-updates').onclick = async event => {
@@ -1646,6 +1676,7 @@ $('settings-form').onsubmit = async event => {
       editedReshadeHotkey = undefined;
       settingsBaseline = JSON.stringify(submitted);
       profileBaseline = { ...profileBaseline, ...dayzControls };
+      if (saved.crosshairNotice) label('settings-status', tr(saved.crosshairNotice));
     }
     if (!old || old !== directory) refresh();
   } catch (error) {
@@ -1689,7 +1720,11 @@ api.onAutomaticPing(allowed => {
 });
 api.onSteamReady(() => {
   if (tab === 'mods') loadLibrary();
-  refresh();
+  if (refreshing) steamReadyDuringRefresh = true;
+  else refresh();
+});
+api.onCatalogProgress(next => {
+  if (refreshing) queueCatalogRows(next);
 });
 restoreFilters();
 setLanguage(language);

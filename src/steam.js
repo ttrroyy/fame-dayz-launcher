@@ -158,6 +158,7 @@ class Steam {
     let complete = null;
     let handle;
     let failure;
+    let idleDeadline;
     const response = callbacks([
       [listEvent, (_self, request, index) => {
         try {
@@ -166,7 +167,10 @@ class Steam {
           const previous = rows.get(row.id);
           mergeServer(rows, row);
           const current = rows.get(row.id);
-          if (current !== previous) changed.set(row.id, current);
+          if (current !== previous) {
+            changed.set(row.id, current);
+            idleDeadline = Date.now() + 10_000;
+          }
         } catch (error) {
           failure = error;
         }
@@ -184,11 +188,12 @@ class Steam {
         koffi.encode(pair, koffi.array('uint8_t', 512), bytes);
         koffi.encode(filters, PTR, pair);
       }
+      idleDeadline = Date.now() + 12_000;
       handle = this.requestList(this.matchmaking, APP, filters || null, filter ? 1 : 0, response.object);
       if (!handle) throw new Error('Steam не принял запрос списка серверов.');
       const deadline = Date.now() + timeout;
       let reportAfter = 0;
-      while (complete === null && !failure && Date.now() < deadline) {
+      while (complete === null && !failure && Date.now() < Math.min(deadline, idleDeadline)) {
         await delay(100);
         if (changed.size && Date.now() >= reportAfter) {
           reportAfter = Date.now() + 1500;
@@ -198,7 +203,7 @@ class Steam {
       if (failure) throw failure;
       if (!rows.size && complete !== 2) throw new Error('Steam не вернул доступные серверы. Проверьте сеть и повторите запрос.');
       report();
-      return { partial: complete === null };
+      return { partial: complete !== 0 && complete !== 2 };
     } finally {
       if (handle) this.releaseList(this.matchmaking, handle);
       response.dispose();
