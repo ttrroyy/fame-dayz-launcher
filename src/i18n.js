@@ -14,8 +14,6 @@ const strings = {
     'Замінює BattlEye при кожному запуску гри.'],
   reshadeFix: ['Фикс Reshade', 'Repair Reshade', 'Відновити Reshade'],
   reshadeHotkey: ['Клавиша открытия ReShade', 'Open ReShade hotkey', 'Клавіша відкриття ReShade'],
-  d3dHotkey: ['Клавиша вкл/выкл прицела D3D', 'D3D crosshair toggle hotkey', 'Клавіша вкл/вимк приціла D3D'],
-  d3dCycleHotkey: ['Клавиша смены пресета D3D', 'D3D preset cycle hotkey', 'Клавіша зміни пресета D3D'],
   applyingReshadeHotkey: ['Применяем клавишу ReShade', 'Applying the ReShade hotkey', 'Застосовуємо клавішу ReShade'],
   preparingD3dCrosshair: ['Подготавливаем прицел D3D', 'Preparing the D3D crosshair', 'Готуємо приціл D3D'],
   checkingReshadeFiles: ['Проверяем файлы ReShade', 'Checking ReShade files', 'Перевіряємо файли ReShade'],

@@ -21,22 +21,17 @@ function designToConfig(design) {
   };
 }
 
-function buildDllJson(design, extras) {
+function buildDllJson(design, options) {
   const config = designToConfig(design);
-  if (extras) {
-    if (Number.isInteger(extras.hotkey)) config.hotkey = extras.hotkey;
-    if (Number.isInteger(extras.cycleHotkey)) config.cycleHotkey = extras.cycleHotkey;
-    if (Array.isArray(extras.presets) && extras.presets.length) {
-      config.presets = extras.presets.map(p => designToConfig(p));
-      config.presetIndex = Math.min(Math.max(0, extras.presetIndex || 0), config.presets.length - 1);
-    }
+  if (options) {
+    if (typeof options.enabled === 'boolean') config.enabled = options.enabled;
   }
   return config;
 }
 
-async function writeDllJson(directory, design, extras) {
+async function writeDllJson(directory, design, options) {
   if (!directory) return;
-  const config = buildDllJson(design, extras);
+  const config = buildDllJson(design, options);
   await writeFile(path.join(directory, 'fdzl_crosshair.json'), JSON.stringify(config, null, 2), 'utf8');
 }
 
@@ -109,7 +104,7 @@ async function removeDllCrosshair(directory, resourcesPath, reshadeFix) {
   if (hasHook) await rm(path.join(directory, 'fdzl_crosshair.json'), { force: true });
 }
 
-async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, extras) {
+async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, options) {
   const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
   const [hook, d3dBytes, dxgiBytes] = await Promise.all([readDll(source), readDll(d3d), readDll(dxgi)]);
   if (!hook) throw new Error('DLL прицела FDZL отсутствует в сборке.');
@@ -122,7 +117,7 @@ async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, e
       await moveReshadeDll(original, backup, bytes);
     }
     await copyVerified(source, d3d, hook);
-    await writeFile(path.join(directory, 'fdzl_crosshair.json'), JSON.stringify(buildDllJson(design, extras), null, 2), 'utf8');
+    await writeFile(path.join(directory, 'fdzl_crosshair.json'), JSON.stringify(buildDllJson(design, options), null, 2), 'utf8');
   } catch (error) {
     try { await removeDllCrosshair(directory, resourcesPath, reshadeFix); }
     catch (restoreError) { throw new Error(error.message + ' ' + restoreError.message); }

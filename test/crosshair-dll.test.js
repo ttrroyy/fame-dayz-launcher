@@ -85,47 +85,32 @@ test('recovery is repeatable after an interrupted copy', async t => {
   await assert.rejects(f.get('fdzl-reshade-backup.dll'), { code: 'ENOENT' });
 });
 
-test('buildDllJson merges design with hotkeys and presets', () => {
+test('buildDllJson applies enabled flag from options', () => {
   const design = { shape: 'cross', size: 10, gap: 4, thickness: 2, stretch: 100,
     color: '#ff0000', opacity: 80, outline: true };
-  const extras = { hotkey: 120, cycleHotkey: 121,
-    presets: [{ shape: 'dot', size: 6, color: '#00ff00', opacity: 100, outline: false },
-              { shape: 'circle', size: 16, color: '#0000ff', opacity: 90, outline: true }] };
-  const json = buildDllJson(design, extras);
+  const json = buildDllJson(design, { enabled: false });
   assert.equal(json.shape, 0);
   assert.equal(json.size, 10);
-  assert.equal(json.hotkey, 120);
-  assert.equal(json.cycleHotkey, 121);
-  assert.equal(json.presets.length, 2);
-  assert.equal(json.presets[0].shape, 1);
-  assert.equal(json.presets[1].shape, 2);
-  assert.equal(json.presetIndex, 0);
+  assert.equal(json.enabled, false);
 });
 
-test('buildDllJson without extras produces plain config', () => {
+test('buildDllJson without options defaults to enabled', () => {
   const design = { shape: 'dot', size: 6, color: '#ffffff', opacity: 100, outline: false };
   const json = buildDllJson(design);
   assert.equal(json.shape, 1);
   assert.equal(json.enabled, true);
   assert.equal(json.outline, false);
-  assert.equal(json.hotkey, undefined);
-  assert.equal(json.presets, undefined);
 });
 
-test('writeDllJson writes fdzl_crosshair.json with presets', async t => {
+test('writeDllJson writes fdzl_crosshair.json with enabled flag', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'fdzl-json-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const design = { shape: 'cross', size: 8, gap: 3, thickness: 2, stretch: 120,
     color: '#aabbcc', opacity: 95, outline: true };
-  const extras = { hotkey: 113, cycleHotkey: 114,
-    presets: [{ shape: 'circle', size: 12, color: '#00ff00', opacity: 100, outline: false }] };
-  await writeDllJson(dir, design, extras);
+  await writeDllJson(dir, design, { enabled: false });
   const raw = await readFile(path.join(dir, 'fdzl_crosshair.json'), 'utf8');
   const parsed = JSON.parse(raw);
-  assert.equal(parsed.hotkey, 113);
-  assert.equal(parsed.cycleHotkey, 114);
-  assert.equal(parsed.presets.length, 1);
-  assert.equal(parsed.presets[0].shape, 2);
+  assert.equal(parsed.enabled, false);
   assert.equal(parsed.size, 8);
 });
 

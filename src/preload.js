@@ -39,7 +39,6 @@ contextBridge.exposeInMainWorld('fdzl', {
   checkGameStopped: () => request('check-game-stopped'),
   reshadeState: () => request('reshade-state'),
   reshadeHotkey: () => request('reshade-hotkey'),
-  d3dHotkey: () => request('d3d-hotkey'),
   stopDayz: () => request('stop-dayz'),
   resolveDirect: address => request('resolve-direct', address),
   onLaunchProgress: callback => ipcRenderer.on('launch-progress', (_event, stage, detail) => callback(stage, detail)),

@@ -20,6 +20,14 @@ const changelog = [
     ],
   },
   {
+    version: '0.4.7',
+    changes: [
+      ['D3D-прицел: горячие клавиши убраны. Вкл/выкл — галочка «Прицел» в настройках, сохранение дизайна в редакторе обновляет D3D на лету (mtime-poll 500 мс).',
+        'D3D crosshair: in-game hotkeys removed. Toggle via the "Crosshair" checkbox in settings; saving a design in the editor pushes live updates (500 ms mtime poll).',
+        'D3D-приціл: гарячі клавіші прибрано. Вкл/вимк — галочка «Приціл» у налаштуваннях, збереження дизайну в редакторі оновлює D3D на льоту (mtime-poll 500 мс).'],
+    ],
+  },
+  {
     version: '0.4.6',
     changes: [
       ['D3D-прицел: горячие клавиши в игре — вкл/выкл (F9) и смена пресета (F10). Конфиг перечитывается при изменении, редактор прицела обновляет D3D на лету.',
