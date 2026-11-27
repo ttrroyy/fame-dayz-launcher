@@ -303,7 +303,7 @@ dialog form { display: grid; gap: 12px; }
 .profile-preview { position: absolute; inset: 1px; padding: 0 8px; overflow: hidden; white-space: pre;
   font: 13px/29px "Bahnschrift", "Segoe UI Emoji", "Segoe UI", sans-serif; pointer-events: none; }
 .profile-glyph { position: relative; color: transparent; }
-.profile-glyph img { position: absolute; left: 50%; top: 50%; width: 1em; height: 1em; transform: translate(-50%, -50%); }
+.profile-glyph img { position: absolute; left: 50%; top: calc(50% - 1px); width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .threads-row input { width: 58px; text-align: center; appearance: textfield; }
 .threads-row input::-webkit-inner-spin-button,
