@@ -18,6 +18,7 @@
       color: typeof value?.color === 'string' && /^#[\da-f]{6}$/iu.test(value.color) ? value.color : fallback.color,
       opacity: number(value?.opacity, 10, 100, fallback.opacity),
       outline: value?.outline !== false,
+      mode: ['overlay', 'reshade', 'dll'].includes(value?.mode) ? value.mode : 'overlay',
     };
   }
 
@@ -35,8 +36,10 @@
 
   function fromStored(value) {
     const design = normalize(value);
+    const { mode, ...rest } = design;
     const oldPreset = { ...presets.dayz, size: 3, gap: 2, stretch: 140 };
-    return JSON.stringify(design) === JSON.stringify(oldPreset) ? { ...presets.dayz } : design;
+    const result = JSON.stringify(rest) === JSON.stringify(oldPreset) ? { ...presets.dayz } : rest;
+    return { ...result, mode };
   }
 
   const api = { presets, normalize, fromStored, svg };

@@ -14,6 +14,9 @@ const changelog = [
       ['Фикс Reshade подменяет папку reshade-shaders/Shaders проверенными шейдерами из архива.',
         'The Reshade fix replaces reshade-shaders/Shaders with verified shaders from the bundled archive.',
         'Фікс Reshade замінює папку reshade-shaders/Shaders перевіреними шейдерами з архіву.'],
+      ['Кроссхейр: три режима рендера — оверлей (окно), ReShade-шейдер и D3D DLL (инжект).',
+        'Crosshair: three render modes — overlay (window), ReShade shader, and D3D DLL (inject).',
+        'Приціл: три режими рендеру — оверлей (вікно), ReShade-шейдер і D3D DLL (інжект).'],
     ],
   },
   {

@@ -18,6 +18,8 @@ const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
 const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
+const { writeReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
+const { writeDllCrosshair, removeDllCrosshair } = require('./crosshair-dll');
 const restoreShaders = require('./shaders-repair');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
@@ -315,6 +317,14 @@ async function startGame(server, modIds, password, signal) {
     await applyReshadeFix(launchOptions.reshadeFix, signal);
     if (launchOptions.reshadeFix) launchProgress('reshadeFixed');
   }
+  if (launchOptions.crosshairEnabled && crosshair.mode !== 'overlay') {
+    const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
+    if (crosshair.mode === 'reshade') {
+      await writeReshadeCrosshair(directory, crosshair).catch(e => console.warn('FDZL xhair:', e.message));
+    } else if (crosshair.mode === 'dll') {
+      await writeDllCrosshair(directory, crosshair, resources).catch(e => console.warn('FDZL xhair:', e.message));
+    }
+  }
   const video = launchOptions.video;
   let restoreConfig;
   let windowMode;
@@ -431,7 +441,7 @@ function redrawOverlay() {
 
 function configureOverlay() {
   clearInterval(overlayTimer);
-  if (launchOptions.crosshairEnabled) {
+  if (launchOptions.crosshairEnabled && crosshair.mode === 'overlay') {
     overlayTimer = setInterval(syncOverlay, 150);
   } else {
     overlay?.destroy();
@@ -513,6 +523,18 @@ app.whenReady().then(async () => {
     await mkdir(path.dirname(crosshairFile), { recursive: true });
     await writeFile(crosshairFile, JSON.stringify(design), 'utf8');
     crosshair = design;
+    const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
+    if (design.mode === 'reshade') {
+      await writeReshadeCrosshair(directory, design).catch(e => console.warn('FDZL xhair:', e.message));
+      await removeDllCrosshair(directory).catch(() => {});
+    } else if (design.mode === 'dll') {
+      await writeDllCrosshair(directory, design, resources).catch(e => console.warn('FDZL xhair:', e.message));
+      await removeReshadeCrosshair(directory).catch(() => {});
+    } else {
+      await removeReshadeCrosshair(directory).catch(() => {});
+      await removeDllCrosshair(directory).catch(() => {});
+    }
+    configureOverlay();
     redrawOverlay();
     return crosshair;
   });

@@ -1,0 +1,288 @@
+// fdzl_crosshair.cpp — FDZL D3D11 Proxy DLL (crosshair overlay)
+// Build: clang -shared -o fdzl_crosshair.dll fdzl_crosshair.cpp -I<include> -L<lib> -ld3d11 -ldxgi -ld3dcompiler -O2
+//
+// Loaded by the game as d3d11.dll. Forwards D3D11CreateDevice /
+// D3D11CreateDeviceAndSwapChain to the real system d3d11.dll, hooks
+// IDXGISwapChain::Present (vtable index 9) and draws the crosshair on top.
+
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <d3dcompiler.h>
+#include <stdio.h>
+#include <string.h>
+
+// ── Globals ────────────────────────────────────────────────────────────────
+static HMODULE g_realD3D11 = nullptr;
+static ID3D11Device* g_device = nullptr;
+static ID3D11DeviceContext* g_context = nullptr;
+static ID3D11VertexShader* g_vs = nullptr;
+static ID3D11PixelShader* g_ps = nullptr;
+static ID3D11Buffer* g_cb = nullptr;
+static ID3D11RasterizerState* g_rs = nullptr;
+static bool g_ready = false;
+static bool g_enabled = true;
+static UINT g_width = 1920, g_height = 1080;
+
+struct CrosshairConfig {
+    int shape;      // 0=cross 1=dot 2=circle
+    int size, gap, thickness, stretch;
+    float r, g, b, opacity;
+    bool outline;
+};
+static CrosshairConfig g_cfg = { 0, 10, 4, 2, 100, 0.96f, 0.96f, 0.96f, 1.0f, true };
+
+// ── Config loader (minimal JSON, no dependencies) ──────────────────────────
+static void loadConfig(const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char* buf = (char*)malloc(len + 1);
+    if (!buf) { fclose(f); return; }
+    fread(buf, 1, len, f);
+    buf[len] = 0;
+    fclose(f);
+
+    auto key = [&](const char* k) -> const char* {
+        char pat[64]; snprintf(pat, sizeof(pat), "\"%s\"", k);
+        char* p = strstr(buf, pat);
+        if (!p) return nullptr;
+        p = strchr(p + strlen(pat), ':');
+        return p ? p + 1 : nullptr;
+    };
+    const char* v;
+    if ((v = key("shape")))     g_cfg.shape = atoi(v);
+    if ((v = key("size")))      g_cfg.size = atoi(v);
+    if ((v = key("gap")))       g_cfg.gap = atoi(v);
+    if ((v = key("thickness"))) g_cfg.thickness = atoi(v);
+    if ((v = key("stretch")))   g_cfg.stretch = atoi(v);
+    if ((v = key("r")))         g_cfg.r = (float)atof(v);
+    if ((v = key("g")))         g_cfg.g = (float)atof(v);
+    if ((v = key("b")))         g_cfg.b = (float)atof(v);
+    if ((v = key("opacity")))   g_cfg.opacity = (float)atof(v);
+    if (strstr(buf, "\"outline\": false")) g_cfg.outline = false;
+    if (strstr(buf, "\"outline\": true"))  g_cfg.outline = true;
+    free(buf);
+}
+
+// ── HLSL shader (full-screen triangle, pixel-space math) ──────────────────
+static const char* kShader = R"SHADER(
+cbuffer XhairCB : register(b0) {
+    float4 p0; // size, gap, thickness, stretch/100
+    float4 p1; // r, g, b, opacity
+    float4 p2; // shape, outline, 0, 0
+    float4 p3; // width, height, 0, 0
+};
+struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+
+VSOut VS(uint id : SV_VertexID) {
+    VSOut o;
+    o.uv  = float2((id==2)?2.0:0.0, (id==1)?2.0:0.0);
+    o.pos = float4(o.uv*float2(2.0,-2.0)+float2(-1.0,1.0), 0, 1);
+    return o;
+}
+
+float4 PS(VSOut i) : SV_Target {
+    float2 px = i.uv * p3.xy;
+    float2 c  = p3.xy * 0.5;
+    float2 d  = px - c;
+    float ax  = abs(d.x), ay = abs(d.y);
+    float th  = p0.z * 0.5;
+    float lx  = p0.x * p0.w + p0.y;
+    float ly  = p0.x + p0.y;
+    float a   = 0.0;
+    float3 col = p1.rgb;
+
+    if (p2.x < 0.5) {                       // cross
+        bool h = (ax>=p0.y)&&(ax<lx)&&(ay<th);
+        bool v = (ay>=p0.y)&&(ay<ly)&&(ax<th);
+        if (h||v) a = p1.a;
+        if (p2.y>0.5 && !h && !v) {
+            float ot = th+1.0;
+            bool ho=(ax>=p0.y-1.0)&&(ax<lx+1.0)&&(ay<ot)&&(ay>=th);
+            bool vo=(ay>=p0.y-1.0)&&(ay<ly+1.0)&&(ax<ot)&&(ax>=th);
+            if (ho||vo){ a=p1.a*0.5; col=float3(0.03); }
+        }
+    } else if (p2.x < 1.5) {               // dot
+        float rd = p0.x*0.5, dist = length(d);
+        if (dist<=rd) a = p1.a;
+        if (p2.y>0.5 && dist>rd && dist<=rd+1.5){ a=p1.a*0.5; col=float3(0.03); }
+    } else {                                // circle
+        float rd = p0.x, dist = length(d);
+        float inr = rd-th, outr = rd+th;
+        if (dist>=inr && dist<=outr) a = p1.a;
+        if (p2.y>0.5 && dist>=inr-1.5 && dist<=outr+1.5){ a=p1.a*0.5; col=float3(0.03); }
+    }
+    return float4(col, a);
+}
+)SHADER";
+
+// ── Init graphics pipeline ─────────────────────────────────────────────────
+static void initGraphics(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
+    if (g_ready) return;
+    ID3DBlob *vs=nullptr, *ps=nullptr, *err=nullptr;
+    if (FAILED(D3DCompile(kShader, strlen(kShader), nullptr, nullptr, nullptr,
+            "VS","vs_5_0",0,0,&vs,&err))) { if(err)err->Release(); return; }
+    if (err){err->Release();err=nullptr;}
+    if (FAILED(D3DCompile(kShader, strlen(kShader), nullptr, nullptr, nullptr,
+            "PS","ps_5_0",0,0,&ps,&err))) { if(err)err->Release(); vs->Release(); return; }
+    if (err) err->Release();
+    if (FAILED(dev->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&g_vs))){
+        vs->Release();ps->Release();return;}
+    if (FAILED(dev->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&g_ps))){
+        vs->Release();ps->Release();g_vs->Release();return;}
+    vs->Release();ps->Release();
+
+    D3D11_BUFFER_DESC cbd={};
+    cbd.ByteWidth=64; cbd.Usage=D3D11_USAGE_DYNAMIC;
+    cbd.BindFlags=D3D11_BIND_CONSTANT_BUFFER; cbd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(dev->CreateBuffer(&cbd,nullptr,&g_cb))) return;
+
+    D3D11_RASTERIZER_DESC rsd={};
+    rsd.FillMode=D3D11_FILL_SOLID; rsd.CullMode=D3D11_CULL_NONE; rsd.DepthClipEnable=false;
+    if (FAILED(dev->CreateRasterizerState(&rsd,&g_rs))) return;
+    g_ready = true;
+}
+
+// ── Draw crosshair (save/restore pipeline state) ───────────────────────────
+static void drawCrosshair(ID3D11DeviceContext* ctx) {
+    if (!g_ready || !g_enabled || !ctx) return;
+
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (SUCCEEDED(ctx->Map(g_cb,0,D3D11_MAP_WRITE_DISCARD,0,&m))) {
+        float* p=(float*)m.pData;
+        p[0]=(float)g_cfg.size;  p[1]=(float)g_cfg.gap;
+        p[2]=(float)g_cfg.thickness; p[3]=(float)g_cfg.stretch/100.0f;
+        p[4]=g_cfg.r; p[5]=g_cfg.g; p[6]=g_cfg.b; p[7]=g_cfg.opacity;
+        p[8]=(float)g_cfg.shape; p[9]=g_cfg.outline?1.0f:0.0f;
+        p[10]=0; p[11]=0;
+        p[12]=(float)g_width; p[13]=(float)g_height; p[14]=0; p[15]=0;
+        ctx->Unmap(g_cb,0);
+    }
+
+    ID3D11RasterizerState* oRS=nullptr; ctx->RSGetState(&oRS);
+    ID3D11PixelShader*    oPS=nullptr; ctx->PSGetShader(&oPS,nullptr,nullptr);
+    ID3D11VertexShader*   oVS=nullptr; ctx->VSGetShader(&oVS,nullptr,nullptr);
+    ID3D11InputLayout*    oIL=nullptr; ctx->IAGetInputLayout(&oIL);
+    ID3D11Buffer* oVB=nullptr; UINT oStr=0,oOff=0;
+    ctx->IAGetVertexBuffers(0,1,&oVB,&oStr,&oOff);
+
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(g_vs,nullptr,0);
+    ctx->PSSetShader(g_ps,nullptr,0);
+    ctx->RSSetState(g_rs);
+    ID3D11Buffer* bufs[1]={g_cb};
+    ctx->PSSetConstantBuffers(0,1,bufs);
+    ctx->Draw(3,0);
+
+    ctx->IASetInputLayout(oIL);
+    ID3D11Buffer* vbs[1]={oVB};
+    ctx->IASetVertexBuffers(0,1,vbs,&oStr,&oOff);
+    ctx->VSSetShader(oVS,nullptr,0);
+    ctx->PSSetShader(oPS,nullptr,0);
+    ctx->RSSetState(oRS);
+    if(oRS)oRS->Release(); if(oPS)oPS->Release();
+    if(oVS)oVS->Release(); if(oIL)oIL->Release(); if(oVB)oVB->Release();
+}
+
+// ── Hook IDXGISwapChain::Present (vtable index 9) ──────────────────────────
+typedef HRESULT (STDMETHODCALLTYPE *fnPresent)(IDXGISwapChain*,UINT,UINT);
+static fnPresent g_origPresent = nullptr;
+
+static HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* sc, UINT si, UINT fl) {
+    if (sc) {
+        DXGI_SWAP_CHAIN_DESC desc;
+        if (SUCCEEDED(sc->GetDesc(&desc))) {
+            g_width = desc.BufferDesc.Width;
+            g_height = desc.BufferDesc.Height;
+        }
+    }
+    drawCrosshair(g_context);
+    return g_origPresent(sc, si, fl);
+}
+
+static void hookSwapChain(IDXGISwapChain* sc) {
+    if (!sc || g_origPresent) return;
+    void** vt = *(void***)sc;
+    g_origPresent = (fnPresent)vt[9];
+    vt[9] = (void*)hookPresent;
+}
+
+// ── Load real d3d11.dll by full system path ────────────────────────────────
+typedef HRESULT (WINAPI *fnCreateDev)(IDXGIAdapter*,D3D_DRIVER_TYPE,HMODULE,UINT,
+    const D3D_FEATURE_LEVEL*,UINT,UINT,ID3D11Device**,D3D_FEATURE_LEVEL*,ID3D11DeviceContext**);
+typedef HRESULT (WINAPI *fnCreateDevSC)(IDXGIAdapter*,D3D_DRIVER_TYPE,HMODULE,UINT,
+    const D3D_FEATURE_LEVEL*,UINT,UINT,const DXGI_SWAP_CHAIN_DESC*,
+    IDXGISwapChain**,ID3D11Device**,D3D_FEATURE_LEVEL*,ID3D11DeviceContext**);
+static fnCreateDev    g_realCreateDev = nullptr;
+static fnCreateDevSC  g_realCreateDevSC = nullptr;
+
+static void loadReal() {
+    if (g_realD3D11) return;
+    char sys[MAX_PATH]; GetSystemDirectoryA(sys, MAX_PATH);
+    char full[MAX_PATH]; snprintf(full, MAX_PATH, "%s\\d3d11.dll", sys);
+    g_realD3D11 = LoadLibraryA(full);
+    if (!g_realD3D11) return;
+    g_realCreateDev   = (fnCreateDev)  GetProcAddress(g_realD3D11, "D3D11CreateDevice");
+    g_realCreateDevSC = (fnCreateDevSC)GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain");
+}
+
+// ── DllMain ────────────────────────────────────────────────────────────────
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(h);
+        loadReal();
+        char path[MAX_PATH];
+        GetModuleFileNameA(h, path, MAX_PATH);
+        char* s = strrchr(path, '\\');
+        if (s) { *s = 0; strcat_s(path, MAX_PATH, "\\fdzl_crosshair.json"); }
+        loadConfig(path);
+    }
+    return TRUE;
+}
+
+// ── Exports ────────────────────────────────────────────────────────────────
+extern "C" {
+
+HRESULT WINAPI D3D11CreateDevice(
+    IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE SoftwareDevice,
+    UINT Flags, const D3D_FEATURE_LEVEL* pLevels, UINT LevelCount,
+    UINT SDKVersion, ID3D11Device** ppDevice, D3D_FEATURE_LEVEL* pLevel,
+    ID3D11DeviceContext** ppCtx)
+{
+    loadReal();
+    HRESULT hr = g_realCreateDev(pAdapter,DriverType,SoftwareDevice,Flags,
+        pLevels,LevelCount,SDKVersion,ppDevice,pLevel,ppCtx);
+    if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        g_device = *ppDevice;
+        g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
+        if (!g_context) g_device->GetImmediateContext(&g_context);
+        initGraphics(g_device, g_context);
+    }
+    return hr;
+}
+
+HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
+    IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE SoftwareDevice,
+    UINT Flags, const D3D_FEATURE_LEVEL* pLevels, UINT LevelCount,
+    UINT SDKVersion, const DXGI_SWAP_CHAIN_DESC* pSCDesc,
+    IDXGISwapChain** ppSC, ID3D11Device** ppDevice,
+    D3D_FEATURE_LEVEL* pLevel, ID3D11DeviceContext** ppCtx)
+{
+    loadReal();
+    HRESULT hr = g_realCreateDevSC(pAdapter,DriverType,SoftwareDevice,Flags,
+        pLevels,LevelCount,SDKVersion,pSCDesc,ppSC,ppDevice,pLevel,ppCtx);
+    if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        g_device = *ppDevice;
+        g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
+        if (!g_context) g_device->GetImmediateContext(&g_context);
+        initGraphics(g_device, g_context);
+        if (ppSC && *ppSC) hookSwapChain(*ppSC);
+    }
+    return hr;
+}
+
+} // extern "C"

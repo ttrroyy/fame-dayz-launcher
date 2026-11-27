@@ -1028,8 +1028,11 @@ function showCrosshairDesign(value) {
     if (field.type === 'checkbox') field.checked = part;
     else field.value = part;
   }
+  $('crosshair-mode').value = crosshairDesign.mode;
+  $('crosshair-mode-note').hidden = crosshairDesign.mode === 'overlay';
+  const { mode: _m, ...designNoMode } = crosshairDesign;
   $('crosshair-preset').value = Object.keys(FDZLCrosshair.presets).find(key =>
-    JSON.stringify(FDZLCrosshair.presets[key]) === JSON.stringify(crosshairDesign)) || '';
+    JSON.stringify(FDZLCrosshair.presets[key]) === JSON.stringify(designNoMode)) || '';
   paintCrosshair();
 }
 for (const field of crosshairFields) field.addEventListener('input', () => {
@@ -1040,6 +1043,11 @@ for (const field of crosshairFields) field.addEventListener('input', () => {
 });
 $('crosshair-preset').onchange = event => {
   if (event.target.value) showCrosshairDesign(FDZLCrosshair.presets[event.target.value]);
+};
+$('crosshair-mode').onchange = event => {
+  crosshairDesign = FDZLCrosshair.normalize({ ...crosshairDesign, mode: event.target.value });
+  $('crosshair-mode-note').hidden = crosshairDesign.mode === 'overlay';
+  paintCrosshair();
 };
 $('crosshair-settings').onclick = openSettings;
 $('save-crosshair').onclick = async () => {

@@ -258,6 +258,7 @@ dialog form { display: grid; gap: 12px; }
 .crosshair-fields input[type="range"] { padding: 0; accent-color: #d7d7dd; }
 .crosshair-fields input[type="color"] { width: 48px; padding: 3px; }
 .crosshair-fields > button { justify-self: end; min-width: 125px; }
+.crosshair-mode-note { margin: 0; font-size: 11px; line-height: 15px; color: #8a8a92; }
 .crosshair-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #crosshair-status:empty { display: none; }
 .path-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }

@@ -1,6 +1,11 @@
 const strings = {
   crosshairTab: ['Кроссхейр', 'Crosshair', 'Приціл'],
   crosshairEnabled: ['Включить кроссхейр', 'Enable crosshair', 'Увімкнути приціл'],
+  crosshairMode: ['Режим рендера', 'Render mode', 'Режим рендеру'],
+  crosshairModeOverlay: ['Оверлей (окно)', 'Overlay (window)', 'Оверлей (вікно)'],
+  crosshairModeReshade: ['ReShade (шейдер)', 'ReShade (shader)', 'ReShade (шейдер)'],
+  crosshairModeDll: ['D3D DLL (инжект)', 'D3D DLL (inject)', 'D3D DLL (інжект)'],
+  crosshairModeNote: ['ReShade и D3D DLL рисуют прицел внутри кадра игры. Оверлей — отдельное прозрачное окно.', 'ReShade and D3D DLL draw the crosshair inside the game frame. Overlay is a separate transparent window.', 'ReShade та D3D DLL малюють приціл у кадрі гри. Оверлей — окреме прозоре вікно.'],
   repairBattleye: ['Фикс BattlEye', 'Repair BattlEye', 'Відновити BattlEye'],
   repairingBattleye: ['Восстанавливаем файлы BattlEye', 'Restoring BattlEye files', 'Відновлюємо файли BattlEye'],
   battleyeRestored: ['Файлы BattlEye восстановлены', 'BattlEye files restored', 'Файли BattlEye відновлено'],
