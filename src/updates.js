@@ -4,10 +4,15 @@ const path = require('node:path');
 
 const ownerRepo = 'ttrroyy/fame-dayz-launcher';
 const releasesUrl = 'https://github.com/' + ownerRepo + '/releases';
+const releaseEndpoint = 'repos/' + ownerRepo + '/releases/latest';
 
 function versionParts(version) {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)$/u.exec(version);
-  return match?.slice(1).map(Number);
+  const match = typeof version === 'string' && /^v?(\d+)\.(\d+)(?:\.(\d+))?$/u.exec(version);
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3] || 0)] : undefined;
+}
+
+function displayVersion(parts) {
+  return (parts[2] === 0 ? parts.slice(0, 2) : parts).join('.');
 }
 
 function newerThan(next, current) {
@@ -20,26 +25,44 @@ function newerThan(next, current) {
   return false;
 }
 
-async function findRelease(current) {
-  let tag;
+function releaseUpdate(release, current, distribution) {
+  const currentParts = versionParts(current);
+  const tag = release?.tag_name;
+  const latestParts = versionParts(tag);
+  const valid = latestParts && !release.draft && !release.prerelease;
+  const available = Boolean(valid && newerThan(tag, current));
+  const version = tag?.replace?.(/^v/u, '');
+  const suffix = distribution === 'setup' ? '-setup-x64.exe' : '-portable-win-x64.zip';
+  const filenames = valid ? [version, latestParts.join('.'), displayVersion(latestParts)]
+    .map(value => 'FDZL-' + value + suffix) : [];
+  const asset = available && Array.isArray(release.assets) &&
+    release.assets.find(item => filenames.includes(item?.name));
+  return {
+    current: currentParts ? displayVersion(currentParts) : current,
+    latest: valid ? displayVersion(latestParts) : null,
+    available,
+    downloadUrl: asset ? releasesUrl + '/download/' + encodeURIComponent(tag) + '/' + encodeURIComponent(asset.name) : null,
+  };
+}
+
+async function findRelease(current, distribution) {
+  let release;
   try {
-    const response = await fetch('https://api.github.com/repos/' + ownerRepo + '/releases/latest', {
+    const response = await fetch('https://api.github.com/' + releaseEndpoint, {
       headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5500),
     });
-    if (response.ok) tag = (await response.json()).tag_name;
+    if (response.ok) release = await response.json();
   } catch {}
-  if (!tag) {
+  if (!release) {
     try {
       const gh = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'GitHub CLI', 'gh.exe');
       const result = await promisify(execFile)(gh, [
-        'release', 'view', '--repo', ownerRepo, '--json', 'tagName,isDraft,isPrerelease',
+        'api', releaseEndpoint,
       ], { timeout: 8500, windowsHide: true });
-      const release = JSON.parse(result.stdout);
-      if (!release.isDraft && !release.isPrerelease) tag = release.tagName;
+      release = JSON.parse(result.stdout);
     } catch {}
   }
-  const valid = typeof tag === 'string' && Boolean(versionParts(tag));
-  return { current, latest: valid ? tag.replace(/^v/u, '') : null, available: valid && newerThan(tag, current) };
+  return releaseUpdate(release, current, distribution);
 }
 
-module.exports = { findRelease, newerThan, releasesUrl };
+module.exports = { findRelease, newerThan, releaseUpdate, releasesUrl };

@@ -49,6 +49,7 @@ function serverRow(details) {
     id: endpoint(ip, row.port), ip, port: row.port, queryPort: row.queryPort,
     name: row.name.trim() || ip, map: row.map, version: formatVersion(row.version),
     ping: Math.max(0, row.ping), players: row.players, slots: row.slots, bots: row.bots, password: row.password, queue: queueSize(row.tags),
+    pingSource: row.responded && row.ping >= 0 ? 'steam' : undefined,
     time: row.tags.match(/(?:^|,)(\d{1,2}:\d{2})(?:,|$)/u)?.[1] || '',
     firstPerson: Number(String(row.version).slice(0, 3)) >= 130 ? !row.tags.split(',').includes('no3rd') : row.tags.split(',').includes('no3rd'),
     ...classify(row.tags),
@@ -101,7 +102,7 @@ class Steam {
     this.timer = setInterval(() => this.pump(), 25);
   }
 
-  async catalog(onProgress, referenceRequest) {
+  async catalog(onProgress, referenceRequest, getProbeSignal) {
     // A large Internet request can spend its whole response budget on community servers.
     // A separate filtered request keeps the official hive visible while the rest arrives.
     const merged = new Map();
@@ -113,12 +114,14 @@ class Steam {
       onProgress([...merged.values()]);
     };
     const probeMissing = () => {
+      const signal = getProbeSignal();
+      if (!signal || signal.aborted) return;
       if (probing || !reference.length || attempted.size >= 24) return;
       const targets = referenceTargets([...merged.values()], reference)
         .filter(row => !attempted.has(row.id)).slice(0, Math.min(4, 24 - attempted.size));
       if (!targets.length) return;
       for (const target of targets) attempted.add(target.id);
-      probing = Promise.all(targets.map(target => this.ping(target).catch(() => null))).then(rows => {
+      probing = Promise.all(targets.map(target => this.ping(target, true, signal).catch(() => null))).then(rows => {
         report(rows.filter(Boolean));
       }).finally(() => {
         probing = null;
@@ -204,8 +207,8 @@ class Steam {
     }
   }
 
-  async ping(target, strictTitle = true) {
-    if (!Number.isInteger(target.queryPort) || target.queryPort < 1 || target.queryPort > 65535) return null;
+  async ping(target, strictTitle = true, signal) {
+    if (signal?.aborted || !Number.isInteger(target.queryPort) || target.queryPort < 1 || target.queryPort > 65535) return null;
     let complete = false;
     let row;
     let handle = -1;
@@ -220,7 +223,8 @@ class Steam {
       handle = this.requestPing(this.matchmaking, toIp(target.ip), target.queryPort, response.object);
       if (handle === -1) return null;
       const deadline = Date.now() + 4500;
-      while (!complete && Date.now() < deadline) await delay(75);
+      while (!complete && !signal?.aborted && Date.now() < deadline) await delay(75);
+      if (signal?.aborted) return null;
       return row?.id === target.id && (!strictTitle || titleKey(row) === titleKey(target)) ? row : null;
     } finally {
       if (!complete && handle !== -1) this.cancelRules(this.matchmaking, handle);

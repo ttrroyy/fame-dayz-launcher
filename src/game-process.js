@@ -52,25 +52,28 @@ function stopOne(process, expected) {
   }
 }
 
-async function stopDayz(directory) {
+async function stopDayz(directory, launching = false) {
   const images = new Map([gameImage, launcherImage].map(name =>
     [name, path.normalize(path.join(directory, name)).toLowerCase()]));
   let stopped = false;
-  let remaining = false;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    remaining = false;
-    let gamePending = false;
-    const found = processes().sort((a, b) => Number(a.name !== gameImage) - Number(b.name !== gameImage));
+  let attempts = 0;
+  let quietPolls = 0;
+  // The launcher can hand off to the game between two process snapshots.
+  const requiredQuietPolls = launching ? 16 : 7;
+  while (attempts < 8) {
+    let remaining = false;
+    const found = processes().sort((a, b) => Number(a.name !== launcherImage) - Number(b.name !== launcherImage));
     for (const game of found) {
-      if (game.name === launcherImage && gamePending) break;
       const result = stopOne(game, images.get(game.name));
       if (result === 'other') continue;
       stopped ||= result === 'terminated';
       remaining = true;
-      gamePending ||= game.name === gameImage;
     }
-    if (!remaining) return stopped;
-    if (attempt < 7) await sleep(100);
+    if (remaining) {
+      attempts++;
+      quietPolls = 0;
+    } else if (!launching && !stopped || ++quietPolls >= requiredQuietPolls) return stopped;
+    await sleep(100);
   }
   throw new Error('Windows не завершила один из процессов DayZ. Если игра запущена от администратора, откройте FDZL с теми же правами.');
 }

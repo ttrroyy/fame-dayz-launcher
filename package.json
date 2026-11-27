@@ -1,6 +1,6 @@
 {
   "name": "fame-dayz-launcher",
-  "version": "0.4.5",
+  "version": "0.1.0",
   "description": "FDZL - DayZ launcher for Windows",
   "main": "src/main.js",
   "scripts": {
@@ -47,6 +47,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "runAfterFinish": false,
+      "include": "build/installer.nsh",
       "installerIcon": "src/fdzl.ico",
       "uninstallerIcon": "src/fdzl.ico",
       "artifactName": "FDZL-${version}-setup-x64.${ext}"

@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { classify, mergeServer, filterCatalog, catalogWithReference, referenceTargets, decodeMods, launchArguments, launchParameters, formatVersion, queueSize } = require('../src/domain');
 const { normalizeInstallPath } = require('../src/install');
-const { newerThan } = require('../src/updates');
+const { newerThan, releaseUpdate } = require('../src/updates');
 const { decodeInfo } = require('../src/ping');
 const country = require('../src/country');
 
@@ -115,6 +115,26 @@ test('direct ping decodes a DayZ reply separately from its query port', () => {
   assert.equal(outcome.password, true);
   assert.equal(outcome.modded, true);
   assert.equal(decodeInfo(payload, { ...server, port: 2303 }, 27), null);
+});
+
+test('updates match the distribution and accept both 0.1 and 0.1.0 release tags', () => {
+  const release = {
+    tag_name: 'v0.1.1',
+    assets: [
+      { name: 'FDZL-0.1.1-setup-x64.exe', browser_download_url: 'https://example.org/wrong.exe' },
+      { name: 'FDZL-0.1.1-portable-win-x64.zip' },
+    ],
+  };
+  const portable = releaseUpdate(release, '0.1.0', 'portable');
+  const setup = releaseUpdate(release, '0.1', 'setup');
+  assert.equal(portable.current, '0.1');
+  assert.equal(portable.available, true);
+  assert.equal(portable.downloadUrl, 'https://github.com/ttrroyy/fame-dayz-launcher/releases/download/v0.1.1/FDZL-0.1.1-portable-win-x64.zip');
+  assert.equal(setup.downloadUrl, 'https://github.com/ttrroyy/fame-dayz-launcher/releases/download/v0.1.1/FDZL-0.1.1-setup-x64.exe');
+  assert.equal(releaseUpdate({ ...release, assets: release.assets.slice(0, 1) }, '0.1', 'portable').downloadUrl, null);
+  assert.equal(releaseUpdate({ ...release, tag_name: 'v0.1' }, '0.1.0', 'portable').available, false);
+  assert.equal(releaseUpdate({ ...release, prerelease: true }, '0.1', 'setup').latest, null);
+  assert.equal(releaseUpdate(null, '0.1', 'setup').available, false);
 });
 
 test('server queue is optional and drive letters keep standard Windows casing', () => {

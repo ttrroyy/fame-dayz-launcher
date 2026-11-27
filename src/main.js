@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, shell, Tray } = require('electron');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -12,7 +12,7 @@ const path = require('node:path');
 const { userInfo } = require('node:os');
 const desktop = require('./desktop');
 const { prepareGameVideo } = require('./dayz-video');
-const { normalize: normalizeCrosshair, fromStored: storedCrosshair } = require('./crosshair');
+const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair, legacyGeometry } = require('./crosshair');
 const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
@@ -27,8 +27,13 @@ const country = require('./country');
 const launchElevated = require('./admin');
 const { findRelease, releasesUrl } = require('./updates');
 const { pingServer } = require('./ping');
+const strings = require('./i18n');
 
 let window;
+let tray;
+let language = 0;
+let confirmingExit = false;
+let allowClose = false;
 let directory;
 let steam;
 let refresh;
@@ -39,7 +44,10 @@ let crosshair = normalizeCrosshair();
 let overlay;
 let overlayTimer;
 let displayRestore;
-let displayTimer;
+let gameTimer;
+let gameSpawn;
+let pingAvailabilityTimer;
+let automaticPing;
 let stopGameJob;
 let stopGeneration = 0;
 const modRequests = new Map();
@@ -265,10 +273,11 @@ function launchProgress(stage) {
 async function launchGame(prepare, password) {
   const generation = stopGeneration;
   await requireGameStopped();
-  if (generation !== stopGeneration) throw new Error('Запуск отменён.');
+  if (allowClose || generation !== stopGeneration) throw new Error('Запуск отменён.');
   if (launched) throw new Error('DayZ уже запускается.');
   const token = new AbortController();
   launched = token;
+  pauseAutomaticPing();
   try {
     const { server, mods } = await prepare();
     token.signal.throwIfAborted();
@@ -320,15 +329,16 @@ async function startGame(server, modIds, password, signal) {
   if (launchOptions.crosshairEnabled && crosshair.mode !== 'overlay') {
     const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
     if (crosshair.mode === 'reshade') {
-      await writeReshadeCrosshair(directory, crosshair).catch(e => console.warn('FDZL xhair:', e.message));
+      await writeReshadeCrosshair(directory, legacyGeometry(crosshair)).catch(e => console.warn('FDZL xhair:', e.message));
     } else if (crosshair.mode === 'dll') {
-      await writeDllCrosshair(directory, crosshair, resources).catch(e => console.warn('FDZL xhair:', e.message));
+      await writeDllCrosshair(directory, legacyGeometry(crosshair), resources).catch(e => console.warn('FDZL xhair:', e.message));
     }
   }
   const video = launchOptions.video;
   let restoreConfig;
   let windowMode;
   if (video?.enabled) {
+    launchProgress('preparingGameVideo');
     const mode = desktop.resolveMode(video.size);
     restoreConfig = await prepareGameVideo(path.join(app.getPath('documents'), 'DayZ', 'DayZ.cfg'), video.output, mode);
     try {
@@ -344,22 +354,28 @@ async function startGame(server, modIds, password, signal) {
   }
   try {
     await openGame(server, modPaths, password, signal);
-    if (displayRestore) {
-      let fitted = false;
-      let fitting = false;
-      displayTimer = setInterval(async () => {
-        if (!await dayzIsRunning().catch(() => true)) restoreDisplay();
-        else if (!fitted && !fitting) {
-          fitting = true;
-          try { fitted = await desktop.fitDayzWindow(windowMode.width, windowMode.height); }
-          finally { fitting = false; }
-        }
-      }, 750);
-    }
+    signal.throwIfAborted();
+    launchProgress('dayzStarted');
+    monitorGame(windowMode);
+    if (launchOptions.trayOnLaunch && !window.isDestroyed()) hideInTray();
   } catch (error) {
     restoreDisplay();
     await restoreConfig?.();
     throw error;
+  }
+}
+
+async function spawnGame(executable, args) {
+  if (launchOptions.runAsAdmin) {
+    await launchElevated(executable, args, directory, () => {});
+  } else {
+    const child = spawn(executable, args, { cwd: directory, detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => {
+      child.once('spawn', resolve);
+      child.once('error', error => reject(new Error('Не удалось запустить DayZ через BattlEye.' +
+        (error.code ? ' ' + error.code : ''))));
+    });
+    child.unref();
   }
 }
 
@@ -368,20 +384,13 @@ async function openGame(server, modPaths, password, signal) {
   const args = launchArguments(server, [...new Set(modPaths)], password, launchOptions);
   const executable = path.join(directory, 'DayZ_BE.exe');
   launchProgress('startingBattleye');
-  if (launchOptions.runAsAdmin) {
-    await launchElevated(executable, args, directory, () => {});
-  } else {
-    const child = spawn(executable, args, { cwd: directory, detached: true, stdio: 'ignore', windowsHide: true });
-    await new Promise((resolve, reject) => {
-      child.once('spawn', resolve);
-      child.once('error', () => reject(new Error('Не удалось запустить DayZ через BattlEye.')));
-    });
-    child.unref();
+  gameSpawn = spawnGame(executable, args);
+  try {
+    await gameSpawn;
+  } finally {
+    gameSpawn = undefined;
   }
-  if (signal.aborted) {
-    await stopDayz(directory).catch(() => {});
-    signal.throwIfAborted();
-  }
+  signal.throwIfAborted();
   launchProgress('waitingDayz');
   const startedAt = Date.now();
   for (;;) {
@@ -393,6 +402,7 @@ async function openGame(server, modPaths, password, signal) {
     if (Date.now() - startedAt > 3000 && !await dayzIsRunning(true)) {
       throw new Error('DayZ не запустилась. Проверьте BattlEye и файлы игры.');
     }
+    signal.throwIfAborted();
     if (launchOptions.repairBattleye && Date.now() - startedAt > 1500 && desktop.dismissBattleyeDialog()) {
       launchProgress('battleyeConfirmed');
     }
@@ -402,10 +412,44 @@ async function openGame(server, modPaths, password, signal) {
 }
 
 function restoreDisplay() {
-  clearInterval(displayTimer);
   const restore = displayRestore;
   displayRestore = undefined;
   restore?.();
+}
+
+function stopGame() {
+  if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
+  if (stopGameJob) return stopGameJob;
+  const launching = Boolean(launched);
+  const pendingSpawn = gameSpawn;
+  pauseAutomaticPing();
+  stopGeneration++;
+  launched?.abort(new Error('Запуск отменён.'));
+  stopGameJob = (async () => {
+    await pendingSpawn?.catch(() => {});
+    const stopped = await stopDayz(directory, launching);
+    clearInterval(gameTimer);
+    restoreDisplay();
+    return stopped;
+  })().finally(() => { stopGameJob = undefined; });
+  return stopGameJob;
+}
+
+function monitorGame(windowMode) {
+  clearInterval(gameTimer);
+  let fitted = false;
+  let fitting = false;
+  gameTimer = setInterval(async () => {
+    if (!await dayzIsRunning().catch(() => true)) {
+      clearInterval(gameTimer);
+      restoreDisplay();
+      if (!window.isDestroyed()) window.webContents.send('game-exited');
+    } else if (displayRestore && !fitted && !fitting) {
+      fitting = true;
+      try { fitted = await desktop.fitDayzWindow(windowMode.width, windowMode.height); }
+      finally { fitting = false; }
+    }
+  }, 750);
 }
 
 function syncOverlay() {
@@ -417,7 +461,7 @@ function syncOverlay() {
   const point = screen.screenToDipPoint(center);
   if (!overlay) {
     overlay = new BrowserWindow({
-      width: 128, height: 128, frame: false, transparent: true, focusable: false, show: false,
+      width: overlaySize, height: overlaySize, frame: false, transparent: true, focusable: false, show: false,
       skipTaskbar: true, resizable: false, movable: false, fullscreenable: false, hasShadow: false,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
@@ -427,8 +471,8 @@ function syncOverlay() {
     overlay.webContents.on('will-navigate', event => event.preventDefault());
     redrawOverlay();
   }
-  const x = Math.round(point.x) - 64;
-  const y = Math.round(point.y) - 64;
+  const x = Math.round(point.x) - overlaySize / 2;
+  const y = Math.round(point.y) - overlaySize / 2;
   const bounds = overlay.getBounds();
   if (bounds.x !== x || bounds.y !== y) overlay.setPosition(x, y);
   if (!overlay.isVisible() && !overlay.webContents.isLoading()) overlay.showInactive();
@@ -453,6 +497,76 @@ function configPath() {
   return path.join(app.getPath('userData'), 'fdzl-settings.json');
 }
 
+function showWindow() {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+function canAutomaticallyPing() {
+  return window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && !launched && !stopGameJob;
+}
+
+function pauseAutomaticPing() {
+  if (!automaticPing) return;
+  const controller = automaticPing;
+  automaticPing = undefined;
+  controller.abort();
+  if (!window.isDestroyed()) window.webContents.send('automatic-ping', false);
+}
+
+async function syncAutomaticPing() {
+  if (!canAutomaticallyPing() || await dayzIsRunning().catch(() => true) || !canAutomaticallyPing()) {
+    pauseAutomaticPing();
+  } else if (!automaticPing) {
+    automaticPing = new AbortController();
+    window.webContents.send('automatic-ping', true);
+  }
+}
+
+function updateTrayMenu() {
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    { label: strings.trayOpen[language], click: showWindow },
+    { label: strings.trayExit[language], click: () => requestExit() },
+  ]));
+}
+
+function hideInTray() {
+  if (!tray) {
+    tray = new Tray(path.join(__dirname, 'fdzl.ico'));
+    tray.setToolTip('FDZL');
+    tray.on('click', showWindow);
+    updateTrayMenu();
+  }
+  window.hide();
+}
+
+async function requestExit() {
+  if (confirmingExit || window.isDestroyed()) return;
+  confirmingExit = true;
+  const wasLaunching = Boolean(launched);
+  try {
+    if (displayRestore || (launchOptions.crosshairEnabled || launchOptions.video?.enabled) &&
+        (wasLaunching || await dayzIsRunning().catch(() => true))) {
+      showWindow();
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning', title: 'FDZL', message: strings.exitWhilePlaying[language],
+        buttons: [strings.cancel[language], strings.trayExit[language]],
+        defaultId: 0, cancelId: 0, noLink: true,
+      });
+      if (response !== 1) return;
+    }
+    if (wasLaunching || launched || stopGameJob) await stopGame();
+    allowClose = true;
+    window.close();
+  } catch (error) {
+    dialog.showErrorBox('FDZL', error.message);
+  } finally {
+    confirmingExit = false;
+  }
+}
+
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame) {
@@ -466,14 +580,23 @@ function handle(channel, fn) {
   });
 }
 
-app.on('second-instance', () => {
-  if (!window || window.isDestroyed()) return;
-  if (window.isMinimized()) window.restore();
-  if (window.isVisible()) window.focus();
-});
+app.on('second-instance', showWindow);
 
 app.whenReady().then(async () => {
   const saved = await readFile(configPath(), 'utf8').then(JSON.parse).catch(() => ({}));
+  if (saved?.launchOptions?.launcherAdmin === true && !desktop.isAdmin()) {
+    app.releaseSingleInstanceLock();
+    try {
+      await launchElevated(process.execPath, process.argv.slice(1), process.cwd(), () => {});
+      app.quit();
+      return;
+    } catch {
+      if (!app.requestSingleInstanceLock()) {
+        app.quit();
+        return;
+      }
+    }
+  }
   const crosshairFile = path.join(app.getPath('userData'), 'fdzl-crosshair.json');
   crosshair = storedCrosshair(await readFile(crosshairFile, 'utf8').then(JSON.parse).catch(() => undefined));
   const records = await readFile(gameCachePath(), 'utf8').then(JSON.parse).catch(() => []);
@@ -490,7 +613,7 @@ app.whenReady().then(async () => {
   window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 730, minHeight: 460,
     frame: false, thickFrame: true, resizable: true, backgroundColor: '#101011', show: false,
-    icon: path.join(__dirname, 'fdzl.png'),
+    icon: path.join(__dirname, 'fdzl.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), sandbox: true,
       contextIsolation: true, nodeIntegration: false,
@@ -503,21 +626,44 @@ app.whenReady().then(async () => {
   };
   window.on('maximize', reportWindowState);
   window.on('unmaximize', reportWindowState);
+  window.on('show', syncAutomaticPing);
+  window.on('restore', syncAutomaticPing);
+  window.on('hide', pauseAutomaticPing);
+  pingAvailabilityTimer = setInterval(syncAutomaticPing, 750);
+  window.on('minimize', () => {
+    pauseAutomaticPing();
+    if (launchOptions.trayOnMinimize) hideInTray();
+  });
+  window.on('close', event => {
+    if (allowClose) return;
+    event.preventDefault();
+    if (launchOptions.trayOnClose) hideInTray();
+    else requestExit();
+  });
   window.on('closed', () => {
+    clearInterval(pingAvailabilityTimer);
+    pauseAutomaticPing();
+    clearInterval(gameTimer);
     clearInterval(overlayTimer);
     overlay?.destroy();
     overlay = undefined;
+    tray?.destroy();
+    tray = undefined;
   });
   configureOverlay();
 
-  handle('window', action => {
-    if (action === 'minimize') window.minimize();
+  handle('window', (action, value) => {
+    if (action === 'language' && Number.isInteger(value) && strings.trayOpen[value]) {
+      language = value;
+      updateTrayMenu();
+    }
+    if (action === 'minimize') launchOptions.trayOnMinimize ? hideInTray() : window.minimize();
     if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
     if (action === 'close') window.close();
   });
-  handle('installation', () => ({ directory, launchOptions }));
+  handle('installation', () => ({ directory, launchOptions, automaticPing: Boolean(automaticPing) }));
   handle('display-modes', desktop.displayChoices);
-  handle('crosshair', () => ({ design: crosshair, admin: desktop.isAdmin() }));
+  handle('crosshair', () => crosshair);
   handle('set-crosshair', async input => {
     const design = normalizeCrosshair(input);
     await mkdir(path.dirname(crosshairFile), { recursive: true });
@@ -525,10 +671,10 @@ app.whenReady().then(async () => {
     crosshair = design;
     const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
     if (design.mode === 'reshade') {
-      await writeReshadeCrosshair(directory, design).catch(e => console.warn('FDZL xhair:', e.message));
+      await writeReshadeCrosshair(directory, legacyGeometry(design)).catch(e => console.warn('FDZL xhair:', e.message));
       await removeDllCrosshair(directory).catch(() => {});
     } else if (design.mode === 'dll') {
-      await writeDllCrosshair(directory, design, resources).catch(e => console.warn('FDZL xhair:', e.message));
+      await writeDllCrosshair(directory, legacyGeometry(design), resources).catch(e => console.warn('FDZL xhair:', e.message));
       await removeReshadeCrosshair(directory).catch(() => {});
     } else {
       await removeReshadeCrosshair(directory).catch(() => {});
@@ -538,29 +684,31 @@ app.whenReady().then(async () => {
     redrawOverlay();
     return crosshair;
   });
-  handle('crosshair-admin', async () => {
-    if (desktop.isAdmin()) return;
-    await requireGameStopped();
-    app.releaseSingleInstanceLock();
-    try {
-      await launchElevated(process.execPath, app.isPackaged ? [] : [app.getAppPath()], path.dirname(process.execPath), () => {});
-      app.quit();
-    } catch {
-      if (!app.requestSingleInstanceLock()) app.quit();
-      throw new Error('Windows не перезапустила FDZL с правами администратора.');
-    }
-  });
   const profileFolder = path.join(app.getPath('documents'), 'DayZ');
   const profileUser = userInfo().username;
   handle('profile-controls', async () => profileState(await readProfiles(profileFolder, profileUser)));
-  handle('check-updates', () => findRelease(app.getVersion()));
+  let updateDownloadUrl;
+  handle('check-updates', async () => {
+    const installed = app.isPackaged && await stat(path.join(process.resourcesPath, 'fdzl-installed'))
+      .then(info => info.isFile(), () => false);
+    const { downloadUrl, ...update } = await findRelease(app.getVersion(), installed ? 'setup' : 'portable');
+    updateDownloadUrl = downloadUrl;
+    return { ...update, downloadAvailable: Boolean(downloadUrl) };
+  });
+  handle('download-update', () => updateDownloadUrl ? shell.openExternal(updateDownloadUrl) : undefined);
   handle('open-releases', () => shell.openExternal(releasesUrl));
   handle('browse-installation', async () => {
     const result = await dialog.showOpenDialog(window, { defaultPath: directory || undefined, properties: ['openDirectory'] });
     return result.filePaths[0] || null;
   });
-  handle('cached-catalog', () => catalog.size ?
-    [...catalog.values()].map(({ workshopMods, mods, ...row }) => row) : selectCatalog([]));
+  const catalogFile = path.join(app.getPath('userData'), 'fdzl-catalog.json');
+  handle('cached-catalog', async () => {
+    if (catalog.size) return [...catalog.values()].map(({ workshopMods, mods, ...row }) => row);
+    const cached = await readFile(catalogFile, 'utf8').then(JSON.parse).catch(() => []);
+    if (catalog.size) return [...catalog.values()].map(({ workshopMods, mods, ...row }) => row);
+    return selectCatalog(Array.isArray(cached) ? cached.filter(row => typeof row?.id === 'string')
+      .map(row => ({ ...row, provisional: true, ping: null, pingSource: undefined })) : []);
+  });
   handle('set-installation', async (input, options) => {
     const next = typeof input === 'string' ? input.trim().replace(/^"(.*)"$/u, '$1') : '';
     if (!await validInstall(next)) throw new Error('Выберите папку, содержащую DayZ_x64.exe, DayZ_BE.exe и steam_api64.dll.');
@@ -585,6 +733,9 @@ app.whenReady().then(async () => {
     const nextOptions = { profile, parameters, additionalMods, threads, splash: options?.splash === true,
       pause: options?.pause === true, video, noBenchmark: options?.noBenchmark === true,
       crosshairEnabled: options?.crosshairEnabled === true,
+      launcherAdmin: options?.launcherAdmin === true,
+      trayOnClose: options?.trayOnClose === true, trayOnMinimize: options?.trayOnMinimize === true,
+      trayOnLaunch: options?.trayOnLaunch === true,
       repairBattleye: options?.repairBattleye === true,
       reshadeFix: options?.repairBattleye === true && options?.reshadeFix === true,
       scriptDebug: options?.scriptDebug === true, runAsAdmin: options?.runAsAdmin === true };
@@ -610,34 +761,13 @@ app.whenReady().then(async () => {
       verified.clear();
       let latest = [];
       let reference = [];
-      let displayTimer;
-      let lastDisplay = -Infinity;
-      const display = () => {
-        if (window.isDestroyed()) return;
-        const delay = 2500 - (performance.now() - lastDisplay);
-        if (delay > 0) {
-          displayTimer ??= setTimeout(() => {
-            displayTimer = undefined;
-            display();
-          }, Math.ceil(delay));
-          return;
-        }
-        clearTimeout(displayTimer);
-        displayTimer = undefined;
-        lastDisplay = performance.now();
-        const rows = selectCatalog(catalogWithReference(latest, reference, verified, true));
-        window.webContents.send('catalog-progress', rows);
-      };
       const referenceRequest = readReference().then(rows => {
         reference = client ? rows : rows.map(row => ({ ...row, provisional: Number.isInteger(row.queryPort) && row.queryPort > 0 && row.queryPort <= 65535 }));
         referenceById = new Map(rows.map(row => [row.id, row]));
-        if (reference.length || latest.length) display();
         return reference;
       });
-      const stream = client ? client.catalog(rows => {
-        latest = rows;
-        display();
-      }, referenceRequest) : Promise.reject(clientError);
+      const stream = client ? client.catalog(rows => { latest = rows; }, referenceRequest,
+        () => automaticPing?.signal) : Promise.reject(clientError);
       refresh = stream.catch(async error => {
         await referenceRequest;
         if (!reference.some(row => row.provisional)) throw error;
@@ -645,9 +775,12 @@ app.whenReady().then(async () => {
       }).then(async result => {
         await referenceRequest;
         const rows = selectCatalog(catalogWithReference(result.rows, reference, verified, false));
+        if (result.rows.length && rows.some(row => !row.offline)) {
+          await writeFile(catalogFile + '.tmp', JSON.stringify(rows), 'utf8')
+            .then(() => rename(catalogFile + '.tmp', catalogFile)).catch(() => {});
+        }
         return { rows, partial: result.partial };
       }).finally(() => {
-        clearTimeout(displayTimer);
         refresh = null;
       });
     }
@@ -671,6 +804,18 @@ app.whenReady().then(async () => {
   });
 
   handle('refresh-server', id => verifyServer(getServer(id)));
+  handle('server-ping', async (id, queryPort) => {
+    const signal = automaticPing?.signal;
+    if (!signal || !canAutomaticallyPing()) return { paused: true };
+    const server = getServer(id);
+    if (server.offline || server.queryPort !== queryPort) return null;
+    const direct = await pingServer(server, 3, signal);
+    if (signal.aborted) return { paused: true };
+    if (direct) return { ping: direct.ping, pingSource: direct.pingSource };
+    const reply = await steam?.ping(server, false, signal).catch(() => null);
+    if (signal.aborted) return { paused: true };
+    return reply?.pingSource === 'steam' ? { ping: reply.ping, pingSource: reply.pingSource } : null;
+  });
   handle('copy-address', id => {
     const server = getServer(id);
     clipboard.writeText(endpoint(server.ip, server.port));
@@ -766,6 +911,7 @@ app.whenReady().then(async () => {
 
   handle('join', async (id, password, picked) => {
     return launchGame(async () => {
+      launchProgress('verifyingLaunchServer');
       const server = await getLiveServer(id);
       const mods = picked ?? (await getMods(server)).map(mod => mod.id);
       return { server, mods };
@@ -773,17 +919,7 @@ app.whenReady().then(async () => {
   });
   handle('check-game-stopped', requireGameStopped);
   handle('reshade-state', () => reshadeState());
-  handle('stop-dayz', () => {
-    if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
-    if (stopGameJob) return stopGameJob;
-    stopGeneration++;
-    launched?.abort(new Error('Запуск отменён.'));
-    stopGameJob = stopDayz(directory).then(stopped => {
-      restoreDisplay();
-      return stopped;
-    }).finally(() => { stopGameJob = undefined; });
-    return stopGameJob;
-  });
+  handle('stop-dayz', stopGame);
   handle('resolve-direct', resolveDirect);
   handle('launch', async (address, picked) => {
     const target = address ? { ip: address.ip, port: address.port } : null;

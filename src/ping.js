@@ -52,8 +52,8 @@ function decodeInfo(packet, target, ping) {
   };
 }
 
-function pingServer(target) {
-  if (!Number.isInteger(target.queryPort) || target.queryPort < 1 || target.queryPort > 65535) return Promise.resolve(null);
+function pingServer(target, sampleCount = 3, signal) {
+  if (signal?.aborted || !Number.isInteger(target.queryPort) || target.queryPort < 1 || target.queryPort > 65535) return Promise.resolve(null);
   return new Promise(resolve => {
     const socket = createSocket('udp4');
     let completed = false;
@@ -65,6 +65,7 @@ function pingServer(target) {
     function finish(result) {
       if (completed) return;
       completed = true;
+      signal?.removeEventListener('abort', abort);
       clearTimeout(timer);
       clearTimeout(nextSample);
       try { socket.close(); } catch {}
@@ -81,6 +82,8 @@ function pingServer(target) {
       return { ...samples.at(-1), ping: timings.length === 2 ? Math.round((timings[0] + timings[1]) / 2) : timings[middle], pingSource: 'udp' };
     };
     const timer = setTimeout(() => finish(result()), 2000);
+    const abort = () => finish(null);
+    signal?.addEventListener('abort', abort, { once: true });
     socket.on('error', () => finish(null));
     socket.on('message', packet => {
       if (sent === undefined) return;
@@ -97,7 +100,7 @@ function pingServer(target) {
         if (!row) return;
         sent = undefined;
         samples.push(row);
-        if (samples.length === 3) finish(result());
+        if (samples.length === sampleCount) finish(result());
         else nextSample = setTimeout(() => send(challenge ? Buffer.concat([request, challenge]) : request), 80);
       } catch { finish(result()); }
     });

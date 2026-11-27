@@ -8,6 +8,11 @@ const mapNames = { chernarusplus: 'Chernarus', enoch: 'Livonia', sakhal: 'Sakhal
 const modSummaries = new Map();
 const checkedSummaries = new Set();
 const checkedPings = new Map();
+const pingResults = new Map();
+let pingBusy = false;
+let automaticPingAllowed;
+let automaticPingReadyAt = 0;
+let pingPaintPending = false;
 let summaryTimer;
 let summaryBusy = false;
 let language = localStorage.getItem('fdzl-language') || 'ru';
@@ -25,6 +30,9 @@ let visibleMods = [];
 let sort = 'players';
 let descending = true;
 let tab = 'servers';
+let tabReadyAt = 0;
+let tabWorkTimer;
+let tabAnimation;
 let selected;
 let selectedMods;
 let modError;
@@ -126,13 +134,22 @@ const label = (id, text) => { $(id).textContent = text; };
 const show = (id, visible) => { $(id).hidden = !visible; };
 const fmt = value => numberFormat.format(value);
 const population = row => row.players + ' / ' + row.slots + (row.queue > 0 ? ' (+' + fmt(row.queue) + ')' : '');
-const measuredPing = row => row.pingSource === 'udp' && Number.isFinite(row.ping);
+const measuredPing = row => !row.offline && (row.pingSource === 'udp' || row.pingSource === 'steam') &&
+  Number.isFinite(row.ping) && row.ping >= 0 && Date.now() - row.pingCheckedAt < 30_000;
+const pingKey = row => row.id + '/' + row.queryPort;
+const withMeasuredPing = row => {
+  const measured = pingResults.get(pingKey(row));
+  const latest = !row.offline && measured && measured.pingCheckedAt > (row.pingCheckedAt || 0) ?
+    { ...row, ...measured } : row;
+  return Number.isFinite(latest.ping) && !measuredPing(latest) ? { ...latest, ping: null, pingSource: undefined } : latest;
+};
 const ping = row => measuredPing(row) ? row.ping + ' ' + tr('ms') : '—';
 const mapName = value => mapNames[value.toLowerCase()] || value;
 const modCount = row => modSummaries.get(row.id)?.count ?? row.modCount ?? (row.modded ? null : 0);
 
 function setLanguage(next) {
   language = next;
+  api.window('language', langs.indexOf(next));
   localStorage.setItem('fdzl-language', next);
   document.documentElement.lang = next;
   numberFormat = new Intl.NumberFormat(locale[next]);
@@ -158,7 +175,7 @@ function setLanguage(next) {
     updateLibrary();
     showPickedCount();
     renderUpdates();
-    renderCrosshairState();
+    paintCrosshair();
     if (selected) renderDetails();
   }
 }
@@ -215,7 +232,7 @@ function setRows(next, defer = false) {
   const scroller = $('server-scroll');
   const offset = scroller.scrollTop;
   const anchor = offset > rowHeight * 2 ? visibleRows[Math.floor(offset / rowHeight)]?.id : null;
-  rows = next;
+  rows = next = next.map(withMeasuredPing);
   if (!serverTab()) renderServerStatus();
   else {
     updateOptions();
@@ -249,7 +266,7 @@ function updateServerList(anchor, remainder = 0) {
     if (mods && (mods === 'modded') !== row.modded || camera && (camera === '1') !== row.firstPerson) return false;
     if (query && ![row.name, row.map, mapName(row.map), row.id].some(value => value.toLowerCase().includes(query))) return false;
     if (maxPing && (!measuredPing(row) || row.ping > maxPing)) {
-      if (row.pingSource !== 'udp' && !row.offline) pendingPingRows.push(row);
+      if (!row.offline) pendingPingRows.push(row);
       return false;
     }
     return true;
@@ -275,7 +292,7 @@ function updateServerList(anchor, remainder = 0) {
     } else {
       order = sort === 'name' || sort === 'map' ? collator.compare(a[sort], b[sort]) : score(a, sort) - score(b, sort);
     }
-    return (descending ? -order : order) || collator.compare(a.name, b.name);
+    return (descending ? -order : order) || collator.compare(a.name, b.name) || a.id.localeCompare(b.id);
   });
   if (anchor) {
     const index = visibleRows.findIndex(row => row.id === anchor);
@@ -395,7 +412,7 @@ function serverRow(server) {
   cell(row, count === null ? '—' : fmt(count), 'numeric muted').title =
     count === null ? tr('modCountUnknown') : tr('modCount', fmt(count));
   const pingCell = cell(row, ping(server), 'numeric');
-  pingCell.title = tr(measuredPing(server) ? 'directPing' : 'pendingPing');
+  pingCell.title = tr(!measuredPing(server) ? 'pendingPing' : server.pingSource === 'steam' ? 'steamPing' : 'directPing');
   const actions = row.insertCell();
   actions.className = 'row-actions';
   const reload = iconButton('refresh', tr('refresh'), () => refreshOne(server, reload));
@@ -443,7 +460,8 @@ api.onWorkshopProgress((id, progress) => {
 
 function showPickedCount() {
   label('picked-mod-count', tr('pickedCount', fmt(pickedMods.size)));
-  $('launch-picked').disabled = joining || stoppingGame;
+  $('launch-picked').disabled = joining;
+  $('launch-picked').setAttribute('aria-disabled', String(joining || stoppingGame));
   $('mods-pick-all').disabled = libraryBusy || changingSubscriptions ||
     !library.some(mod => mod.installed && !pickedMods.has(mod.id));
   $('mod-reset').disabled = !pickedMods.size;
@@ -558,42 +576,80 @@ function paint(view, force) {
   if (isServers) scheduleVisibleDetails();
 }
 
+function paintMeasuredPings() {
+  if (pingPaintPending || queuedRows || scrolling || !serverTab()) return;
+  pingPaintPending = true;
+  requestAnimationFrame(() => {
+    pingPaintPending = false;
+    if (queuedRows || scrolling || !serverTab()) return;
+    const refreshed = new Map();
+    for (const row of rows) {
+      const updated = withMeasuredPing(row);
+      if (updated !== row) refreshed.set(row.id, updated);
+    }
+    if (refreshed.size) applyServerDetails(refreshed, []);
+  });
+}
+
+async function updateVisiblePings() {
+  if (!automaticPingAllowed || Date.now() < automaticPingReadyAt || pingBusy || queuedRows || !serverTab() || scrolling) return;
+  const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
+  const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
+  const eligible = row => !row.offline && Number.isInteger(row.queryPort) &&
+    row.queryPort > 0 && (checkedPings.get(pingKey(row)) || 0) <= Date.now();
+  const capacity = Math.min(16, options.threads || 8);
+  const inView = visibleRows.slice(offset, offset + limit);
+  if (selected && $('server-dialog').open) inView.unshift(selected);
+  const targets = new Map();
+  for (const row of [...inView, ...pendingPingRows]) {
+    if (targets.size >= capacity) break;
+    if (eligible(row)) targets.set(pingKey(row), row);
+  }
+  if (!targets.size) return;
+  const cycle = catalogCycle;
+  pingBusy = true;
+  for (const key of targets.keys()) checkedPings.set(key, Date.now() + 20_000);
+  try {
+    await Promise.all([...targets.values()].map(async row => {
+      const measured = await api.serverPing(row.id, row.queryPort).catch(() => null);
+      if (measured?.paused) {
+        checkedPings.delete(pingKey(row));
+      } else if (automaticPingAllowed && cycle === catalogCycle) {
+        pingResults.set(pingKey(row), { ping: null, pingSource: undefined, ...measured, pingCheckedAt: Date.now() });
+        paintMeasuredPings();
+      }
+    }));
+  } finally {
+    pingBusy = false;
+  }
+}
+
 function scheduleVisibleDetails() {
+  if (Date.now() < tabReadyAt) return;
+  updateVisiblePings();
   if (summaryTimer || refreshing || queuedRows || !serverTab() || summaryBusy || scrolling) return;
   summaryTimer = setTimeout(async () => {
     summaryTimer = null;
-    if (refreshing || queuedRows || !serverTab() || summaryBusy || scrolling) return;
+    if (Date.now() < tabReadyAt || refreshing || queuedRows || !serverTab() || summaryBusy || scrolling) return;
     const cycle = catalogCycle;
     const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
     const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
     const visible = visibleRows.slice(offset, offset + limit);
     const capacity = Math.min(3, options.threads || 8);
-    const nextPing = row => !row.offline && row.pingSource !== 'udp' &&
-      (checkedPings.get(row.id) || 0) <= Date.now();
-    const pingIds = visible.filter(nextPing).slice(0, capacity).map(row => row.id);
-    for (const row of pendingPingRows) {
-      if (pingIds.length >= capacity || checkedPings.size >= 96) break;
-      if (nextPing(row)) pingIds.push(row.id);
-    }
-    const modIds = pingIds.length ? [] : visible.filter(row =>
+    const modIds = visible.filter(row =>
       !row.offline && !row.provisional && modCount(row) === null && !checkedSummaries.has(row.id))
       .slice(0, capacity).map(row => row.id);
-    if (!pingIds.length && !modIds.length) return;
-    for (const id of pingIds) checkedPings.set(id, Date.now() + 18_000);
+    if (!modIds.length) return;
     for (const id of modIds) checkedSummaries.add(id);
     summaryBusy = true;
-    const [pings, summaries] = await Promise.all([
-      Promise.allSettled(pingIds.map(id => api.refreshServer(id))),
-      modIds.length ? api.modSummary(modIds).catch(() => []) : [],
-    ]);
+    const summaries = await api.modSummary(modIds).catch(() => []);
     summaryBusy = false;
     if (cycle !== catalogCycle) {
       scheduleVisibleDetails();
       return;
     }
     for (const summary of summaries) modSummaries.set(summary.id, summary);
-    const refreshed = new Map(pings.flatMap(result => result.status === 'fulfilled' ? [[result.value.id, result.value]] : []));
-    if (refreshed.size || summaries.length) applyServerDetails(refreshed, summaries);
+    if (summaries.length) applyServerDetails(new Map(), summaries);
     scheduleVisibleDetails();
   }, 250);
 }
@@ -602,7 +658,8 @@ function applyServerDetails(refreshed, summaries) {
   const updatedIds = new Set([...refreshed.keys(), ...summaries.map(summary => summary.id)]);
   const catalogFields = ['official', 'offline', 'country', 'map', 'version', 'name', 'players', 'slots',
     'password', 'modded', 'firstPerson'];
-  let needsSort = scrolling || sort === 'modCount' || refreshed.size > 0 && (sort === 'ping' || Number($('ping').value) > 0);
+  let needsSort = scrolling || summaries.length > 0 && sort === 'modCount' ||
+    refreshed.size > 0 && (sort === 'ping' || Number($('ping').value) > 0);
   const next = refreshed.size ? rows.map(row => {
     const updated = refreshed.get(row.id);
     if (!updated) return row;
@@ -652,9 +709,11 @@ function toggleFavorite(id) {
 async function refreshOne(server, control) {
   control.disabled = true;
   try {
-    const latest = await api.refreshServer(server.id);
+    const latest = { ...await api.refreshServer(server.id), pingCheckedAt: Date.now() };
     setRows(rows.map(row => row.id === latest.id ? latest : row));
   } catch (error) {
+    pingResults.set(pingKey(server), { ping: null, pingSource: undefined, pingCheckedAt: Date.now() });
+    paintMeasuredPings();
     label('server-counts', server.name + ' · ' + readable(error));
   } finally {
     control.disabled = false;
@@ -768,6 +827,7 @@ async function refresh() {
   summaryTimer = null;
   checkedSummaries.clear();
   checkedPings.clear();
+  pingResults.clear();
   modSummaries.clear();
   catalogError = null;
   $('refresh').disabled = true;
@@ -874,6 +934,10 @@ function settingsValues() {
     noBenchmark: $('no-benchmark').checked,
     scriptDebug: $('script-debug').checked,
     runAsAdmin: $('run-as-admin').checked,
+    launcherAdmin: $('launcher-admin').checked,
+    trayOnClose: $('tray-on-close').checked,
+    trayOnMinimize: $('tray-on-minimize').checked,
+    trayOnLaunch: $('tray-on-launch').checked,
   };
 }
 
@@ -969,6 +1033,10 @@ async function openSettings() {
   $('no-benchmark').checked = Boolean(options.noBenchmark);
   $('script-debug').checked = Boolean(options.scriptDebug);
   $('run-as-admin').checked = Boolean(options.runAsAdmin);
+  $('launcher-admin').checked = Boolean(options.launcherAdmin);
+  $('tray-on-close').checked = Boolean(options.trayOnClose);
+  $('tray-on-minimize').checked = Boolean(options.trayOnMinimize);
+  $('tray-on-launch').checked = Boolean(options.trayOnLaunch);
   $('extra-parameters').value = options.parameters || '';
   $('extra-mods').value = options.additionalMods || '';
   $('query-threads').value = options.threads || 8;
@@ -1015,11 +1083,23 @@ async function openSettings() {
 }
 
 const crosshairFields = [...document.querySelectorAll('[data-crosshair]')];
-function renderCrosshairState() {
-  label('crosshair-state', tr(options.crosshairEnabled ? 'crosshairOn' : 'crosshairOff'));
-}
+const crosshairValues = [...document.querySelectorAll('[data-crosshair-value]')];
+const crosshairGroups = [...document.querySelectorAll(
+  '[data-crosshair-cross], [data-crosshair-stroke], [data-crosshair-unlinked], [data-crosshair-outline]')];
 function paintCrosshair() {
   $('crosshair-preview').innerHTML = FDZLCrosshair.svg(crosshairDesign);
+  const { shape, outline, linkAxes } = crosshairDesign;
+  label('crosshair-size-label', tr(shape !== 'cross' ? 'crosshairDiameter' :
+    linkAxes ? 'crosshairArmLength' : 'crosshairVerticalSize'));
+  for (const group of crosshairGroups) {
+    group.hidden = group.hasAttribute('data-crosshair-cross') && shape !== 'cross' ||
+      group.hasAttribute('data-crosshair-stroke') && shape === 'dot' ||
+      group.hasAttribute('data-crosshair-unlinked') && linkAxes ||
+      group.hasAttribute('data-crosshair-outline') && !outline;
+  }
+  for (const value of crosshairValues) {
+    value.textContent = crosshairDesign[value.dataset.crosshairValue].toLocaleString(locale[language]);
+  }
 }
 function showCrosshairDesign(value) {
   crosshairDesign = FDZLCrosshair.normalize(value);
@@ -1029,48 +1109,29 @@ function showCrosshairDesign(value) {
     else field.value = part;
   }
   $('crosshair-mode').value = crosshairDesign.mode;
-  const { mode: _m, ...designNoMode } = crosshairDesign;
   $('crosshair-preset').value = Object.keys(FDZLCrosshair.presets).find(key =>
-    JSON.stringify(FDZLCrosshair.presets[key]) === JSON.stringify(designNoMode)) || '';
+    JSON.stringify(FDZLCrosshair.normalize({ ...FDZLCrosshair.presets[key], mode: crosshairDesign.mode })) ===
+      JSON.stringify(crosshairDesign)) || '';
   paintCrosshair();
 }
 for (const field of crosshairFields) field.addEventListener('input', () => {
   const value = field.type === 'checkbox' ? field.checked : field.type === 'range' ? field.valueAsNumber : field.value;
-  crosshairDesign = FDZLCrosshair.normalize({ ...crosshairDesign, [field.dataset.crosshair]: value });
-  $('crosshair-preset').value = '';
-  paintCrosshair();
+  showCrosshairDesign({ ...crosshairDesign, [field.dataset.crosshair]: value });
 });
 $('crosshair-preset').onchange = event => {
-  if (event.target.value) showCrosshairDesign(FDZLCrosshair.presets[event.target.value]);
+  if (event.target.value) showCrosshairDesign({ ...FDZLCrosshair.presets[event.target.value], mode: crosshairDesign.mode });
 };
 $('crosshair-mode').onchange = event => {
-  crosshairDesign = FDZLCrosshair.normalize({ ...crosshairDesign, mode: event.target.value });
-  paintCrosshair();
+  showCrosshairDesign({ ...crosshairDesign, mode: event.target.value });
 };
-$('crosshair-settings').onclick = openSettings;
 $('save-crosshair').onclick = async () => {
   try {
     await api.setCrosshair(crosshairDesign);
     setStatus('crosshair-status', tr('crosshairSaved'), true);
   } catch (error) { setStatus('crosshair-status', readable(error)); }
 };
-$('crosshair-admin').onclick = async () => {
-  $('crosshair-admin').disabled = true;
-  try { await api.crosshairAdmin(); }
-  catch (error) {
-    setStatus('crosshair-status', error.message === strings.crosshairAdminError[0] ? tr('crosshairAdminError') : readable(error));
-    $('crosshair-admin').disabled = false;
-  }
-};
 showCrosshairDesign(crosshairDesign);
-api.crosshair().then(({ design, admin }) => {
-  showCrosshairDesign(design);
-  if (admin) {
-    $('crosshair-admin').dataset.text = 'crosshairAdminActive';
-    $('crosshair-admin').disabled = true;
-    label('crosshair-admin', tr('crosshairAdminActive'));
-  }
-}).catch(error => setStatus('crosshair-status', readable(error)));
+api.crosshair().then(showCrosshairDesign).catch(error => setStatus('crosshair-status', readable(error)));
 
 function renderUpdates() {
   const history = $('release-history');
@@ -1088,7 +1149,9 @@ function renderUpdates() {
     return article;
   }));
   label('update-status', checkingUpdates ? tr('updatesWorking') : !updateResult ? '' : !updateResult.latest ?
-    tr('updateUnavailable') : tr(updateResult.available ? 'updateAvailable' : 'latestVersion', updateResult.latest));
+    tr('updateUnavailable') : updateResult.available ? tr('updateAvailable', updateResult.latest) :
+      tr('latestVersion', updateResult.current));
+  show('download-update', !checkingUpdates && Boolean(updateResult?.downloadAvailable));
 }
 
 for (const control of document.querySelectorAll('[data-window]')) control.onclick = () => api.window(control.dataset.window);
@@ -1105,7 +1168,7 @@ for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListene
 });
 document.addEventListener('pointerdown', event => {
   if (!$('language').contains(event.target)) $('language').open = false;
-  if (!$('launch-log').contains(event.target)) $('launch-log').open = false;
+  if (!$('launch-log').contains(event.target) && !$('stop-dayz').contains(event.target)) $('launch-log').open = false;
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('language').open) {
@@ -1115,14 +1178,28 @@ document.addEventListener('keydown', event => {
 });
 for (const control of document.querySelectorAll('[data-lang]')) control.onclick = () => setLanguage(control.dataset.lang);
 for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => {
+  if (tab === control.dataset.tab) return;
   saveFilters();
   tab = control.dataset.tab;
+  tabReadyAt = Date.now() + 240;
+  clearTimeout(tabWorkTimer);
+  tabWorkTimer = setTimeout(() => {
+    tabReadyAt = 0;
+    if (tab === 'mods') loadLibrary();
+    else if (serverTab()) scheduleVisibleDetails();
+  }, 240);
   for (const peer of document.querySelectorAll('[data-tab]')) peer.setAttribute('aria-pressed', String(peer === control));
   show('server-page', serverTab());
   show('mods-page', tab === 'mods');
   show('crosshair-page', tab === 'crosshair');
-  if (tab === 'mods') loadLibrary();
+  if (tab === 'mods' && library.length) updateLibrary();
   else if (serverTab()) { restoreFilters(); resetScrollAndFilter(); }
+  tabAnimation?.cancel();
+  if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+    const page = $(serverTab() ? 'server-page' : tab + '-page');
+    tabAnimation = page.animate([{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: 'none' }],
+      { duration: 140, easing: 'ease-out' });
+  }
 };
 for (const control of document.querySelectorAll('[data-sort]')) control.onclick = () => {
   const key = control.dataset.sort;
@@ -1160,6 +1237,7 @@ $('mod-reset').onclick = () => {
 $('settings').onclick = openSettings;
 $('updates').onclick = () => $('updates-dialog').showModal();
 $('open-releases').onclick = () => api.openReleases().catch(error => label('update-status', readable(error)));
+$('download-update').onclick = () => api.downloadUpdate().catch(error => label('update-status', readable(error)));
 $('check-updates').onclick = async event => {
   const control = event.currentTarget;
   control.disabled = true;
@@ -1272,30 +1350,64 @@ async function startJoin(picked, installFirst = false) {
 }
 
 let previousLaunchLine;
-function logLaunch(message) {
+function logLaunch(message, level = 'info', detail = '') {
   const line = message.replace(/[.…]+$/u, '');
-  label('launch-status', line);
-  $('launch-status').title = line;
   if (line === previousLaunchLine) return;
   previousLaunchLine = line;
+  const now = new Date();
   const time = document.createElement('time');
-  time.textContent = new Date().toLocaleTimeString(locale[language]);
+  time.dateTime = now.toISOString();
+  time.textContent = now.toLocaleTimeString(locale[language]);
+  $('launch-time').dateTime = time.dateTime;
+  label('launch-time', time.textContent);
+  label('launch-status', line);
+  $('launch-status').title = line;
   const entry = document.createElement('li');
+  entry.dataset.level = level;
   entry.append(time, line);
+  if (detail) {
+    const explanation = document.createElement('p');
+    explanation.textContent = detail;
+    entry.append(explanation);
+  }
   const history = $('launch-entries');
   history.prepend(entry);
-  if (history.children.length > 80) history.lastElementChild.remove();
-  show('launch-log', true);
+  if (history.children.length > 250) history.lastElementChild.remove();
+  $('clear-launch-log').disabled = false;
+  show('launch-log-empty', false);
+}
+$('clear-launch-log').onclick = () => {
+  $('launch-entries').replaceChildren();
+  previousLaunchLine = undefined;
+  $('clear-launch-log').disabled = true;
+  show('launch-log-empty', true);
+  $('launch-log').firstElementChild.focus();
+};
+
+function logLaunchError(stage, error) {
+  const message = readable(error);
+  const detail = error?.message?.trim().slice(0, 600);
+  logLaunch(tr('launchErrorAt', stage, message), 'error', detail && detail !== message ? detail : '');
 }
 
-api.onLaunchProgress(stage => { if (!activeLaunch?.stopRequested) logLaunch(tr(stage)); });
+api.onLaunchProgress(stage => {
+  if (activeLaunch?.stopRequested) return;
+  if (activeLaunch) activeLaunch.stage = tr(stage);
+  logLaunch(tr(stage));
+});
+api.onGameExited(() => {
+  if (!stoppingGame) logLaunch(tr('dayzStopped'));
+});
 async function runLaunch({ id, address, password, picked, installFirst = false, installOnly = false }) {
   if (joining || stoppingGame) return;
   const job = { cancelled: false, stopRequested: false };
   activeLaunch = job;
   joining = true;
   showPickedCount();
-  const log = (key, ...values) => logLaunch(tr(key, ...values));
+  const log = (key, ...values) => {
+    job.stage = tr(key, ...values);
+    logLaunch(job.stage);
+  };
   try {
     if (!installOnly) {
       log('checkingGame');
@@ -1310,6 +1422,7 @@ async function runLaunch({ id, address, password, picked, installFirst = false, 
     if (installFirst) {
       queuedJoin = job;
       show('cancel-join', true);
+      log('requestingWorkshop');
       await api.download(id);
       const deadline = Date.now() + 20 * 60_000;
       while (!job.cancelled) {
@@ -1346,9 +1459,11 @@ async function runLaunch({ id, address, password, picked, installFirst = false, 
       localStorage.setItem('fdzl-played', JSON.stringify(played));
       updateServerList();
     }
-    log('dayzStarted');
   } catch (error) {
-    if (!job.stopRequested) logLaunch(job.cancelled ? tr('cancelledLaunch') : readable(error));
+    if (!job.stopRequested) {
+      if (job.cancelled) log('cancelledLaunch');
+      else logLaunchError(job.stage || tr('launching'), error);
+    }
   } finally {
     queuedJoin = null;
     show('cancel-join', false);
@@ -1363,17 +1478,20 @@ $('stop-dayz').onclick = async () => {
   stoppingGame = true;
   const job = activeLaunch;
   if (job) job.cancelled = job.stopRequested = true;
-  $('stop-dayz').disabled = true;
+  $('stop-dayz').setAttribute('aria-disabled', 'true');
   showPickedCount();
   logLaunch(tr('stoppingDayz'));
+  if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+    $('launch-log').animate([{ opacity: .5 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+  }
   try {
     const stopped = await api.stopDayz();
     logLaunch(tr(stopped || job ? 'dayzStopped' : 'dayzNotRunning'));
   } catch (error) {
-    logLaunch(readable(error));
+    logLaunchError(tr('stoppingDayz'), error);
   } finally {
     stoppingGame = false;
-    $('stop-dayz').disabled = false;
+    $('stop-dayz').removeAttribute('aria-disabled');
     showPickedCount();
     if (selected) renderDetails();
   }
@@ -1418,7 +1536,6 @@ $('settings-form').onsubmit = async event => {
     const dayzControls = profileChanges();
     const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls });
     ({ directory, launchOptions: options } = saved);
-    renderCrosshairState();
     if (request === profileRequest) {
       settingsBaseline = JSON.stringify(submitted);
       profileBaseline = { ...profileBaseline, ...dayzControls };
@@ -1438,20 +1555,30 @@ for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('sc
   scrollIdle = setTimeout(() => {
     scrolling = false;
     if (queuedRows) scheduleCatalogPaint();
-    else scheduleVisibleDetails();
+    else {
+      paintMeasuredPings();
+      scheduleVisibleDetails();
+    }
   }, 170);
   if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
 }, { passive: true });
-window.addEventListener('focus', () => { if (tab === 'mods') loadLibrary(); });
+window.addEventListener('focus', () => { if (tab === 'mods' && Date.now() >= tabReadyAt) loadLibrary(); });
 window.addEventListener('resize', () => {
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
 });
 setInterval(() => {
   if (pendingMods && !requestingMods) loadMods();
+  if (serverTab()) paintMeasuredPings();
   scheduleVisibleDetails();
 }, 2000);
-api.onCatalogProgress(next => { if (refreshing) queueCatalogRows(next); });
+api.onAutomaticPing(allowed => {
+  automaticPingAllowed = allowed;
+  if (allowed) {
+    automaticPingReadyAt = Date.now() + 240;
+    setTimeout(scheduleVisibleDetails, 250);
+  } else checkedPings.clear();
+});
 api.onSteamReady(() => {
   if (tab === 'mods') loadLibrary();
   refresh();
@@ -1460,7 +1587,7 @@ restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
-  renderCrosshairState();
+  automaticPingAllowed ??= result.automaticPing;
   const cached = await api.cachedCatalog();
   if (cached.length) setRows(cached);
   return refresh();
