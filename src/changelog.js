@@ -20,6 +20,14 @@ const changelog = [
     ],
   },
   {
+    version: '0.4.6',
+    changes: [
+      ['D3D-прицел: горячие клавиши в игре — вкл/выкл (F9) и смена пресета (F10). Конфиг перечитывается при изменении, редактор прицела обновляет D3D на лету.',
+        'D3D crosshair: in-game hotkeys — toggle on/off (F9) and cycle preset (F10). Config is re-read on change; the crosshair editor pushes live updates to D3D.',
+        'D3D-приціл: гарячі клавіші в грі — вкл/вимк (F9) і зміна пресета (F10). Конфіг перечитується при зміні, редактор прицілу оновлює D3D на льоту.'],
+    ],
+  },
+  {
     version: '0.4.5',
     changes: [
       ['Кроссхейр: подпись под режимом рендера убрана, D3D DLL переименован в «хуки».',

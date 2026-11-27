@@ -13,14 +13,14 @@ const { userInfo } = require('node:os');
 const desktop = require('./desktop');
 const { prepareGameVideo } = require('./dayz-video');
 const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair,
-  legacyGeometry, availableDesign } = require('./crosshair');
+  legacyGeometry, availableDesign, presets: crosshairPresets } = require('./crosshair');
 const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
 const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
 const { writeReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
-const { readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair } = require('./crosshair-dll');
+const { readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair, buildDllJson, writeDllJson } = require('./crosshair-dll');
 const restoreShaders = require('./shaders-repair');
 const { readHotkey, writeHotkey } = require('./reshade-hotkey');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
@@ -248,6 +248,22 @@ function crosshairResources() {
   return app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
 }
 
+function d3dExtras() {
+  const extras = {};
+  if (Number.isInteger(launchOptions.d3dHotkey)) extras.hotkey = launchOptions.d3dHotkey;
+  if (Number.isInteger(launchOptions.d3dCycleHotkey)) extras.cycleHotkey = launchOptions.d3dCycleHotkey;
+  const current = legacyGeometry(crosshair);
+  const builtins = Object.values(crosshairPresets).map(p => legacyGeometry(normalizeCrosshair(p)));
+  const seen = new Set();
+  extras.presets = [current, ...builtins].filter(p => {
+    const key = JSON.stringify(p);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return extras;
+}
+
 function queueCrosshairDll(action) {
   const task = crosshairDllWork.then(action);
   crosshairDllWork = task.catch(() => {});
@@ -386,7 +402,7 @@ async function startGame(server, modIds, password, signal) {
       signal.throwIfAborted();
       launchProgress('preparingD3dCrosshair');
       await queueCrosshairDll(() => writeDllCrosshair(directory, legacyGeometry(crosshair),
-        crosshairResources(), launchOptions.reshadeFix));
+        crosshairResources(), launchOptions.reshadeFix, d3dExtras()));
     }
     await openGame(server, modPaths, password, signal);
     signal.throwIfAborted();
@@ -718,6 +734,10 @@ app.whenReady().then(async () => {
     } else {
       await removeReshadeCrosshair(directory).catch(() => {});
     }
+    if (design.mode === 'dll' && launchOptions.crosshairEnabled &&
+        await dayzIsRunning().catch(() => false)) {
+      await writeDllJson(directory, legacyGeometry(design), d3dExtras());
+    }
     configureOverlay();
     redrawOverlay();
     return crosshair;
@@ -769,6 +789,8 @@ app.whenReady().then(async () => {
       size: typeof options?.video?.size === 'string' ? options.video.size : '' };
     if (video.enabled) desktop.resolveMode(video.size);
     const hotkey = options?.reshadeHotkey;
+    const d3dHotkey = options?.d3dHotkey;
+    const d3dCycleHotkey = options?.d3dCycleHotkey;
     const nextOptions = { profile, parameters, additionalMods, threads, splash: options?.splash === true,
       pause: options?.pause === true, video, noBenchmark: options?.noBenchmark === true,
       crosshairEnabled: options?.crosshairEnabled === true,
@@ -778,6 +800,8 @@ app.whenReady().then(async () => {
       repairBattleye: options?.repairBattleye === true,
       reshadeFix: options?.repairBattleye === true && options?.reshadeFix === true,
       reshadeHotkey: hotkey ?? launchOptions.reshadeHotkey,
+      d3dHotkey: d3dHotkey ?? launchOptions.d3dHotkey ?? 120,
+      d3dCycleHotkey: d3dCycleHotkey ?? launchOptions.d3dCycleHotkey ?? 121,
       scriptDebug: options?.scriptDebug === true, runAsAdmin: options?.runAsAdmin === true };
     await mkdir(path.dirname(configPath()), { recursive: true });
     if (hotkey !== undefined || typeof options?.dayzControls?.lean === 'boolean' || typeof options?.dayzControls?.mouse === 'boolean') {
@@ -795,6 +819,10 @@ app.whenReady().then(async () => {
       });
     launchOptions = nextOptions;
     directory = normalized;
+    if ((d3dHotkey !== undefined || d3dCycleHotkey !== undefined) && crosshair.mode === 'dll' &&
+        launchOptions.crosshairEnabled && await dayzIsRunning().catch(() => false)) {
+      await writeDllJson(directory, legacyGeometry(crosshair), d3dExtras());
+    }
     const nextCrosshair = availableDesign(crosshair, launchOptions.reshadeFix);
     if (nextCrosshair !== crosshair) {
       crosshair = nextCrosshair;
@@ -978,6 +1006,10 @@ app.whenReady().then(async () => {
   handle('check-game-stopped', requireGameStopped);
   handle('reshade-state', () => reshadeState());
   handle('reshade-hotkey', () => launchOptions.reshadeHotkey ?? readHotkey(directory));
+  handle('d3d-hotkey', () => ({
+    hotkey: launchOptions.d3dHotkey ?? 120,
+    cycleHotkey: launchOptions.d3dCycleHotkey ?? 121,
+  }));
   handle('stop-dayz', stopGame);
   handle('resolve-direct', resolveDirect);
   handle('launch', async (address, picked) => {

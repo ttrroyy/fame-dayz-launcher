@@ -4,6 +4,11 @@
 // Loaded by the game as d3d11.dll. Forwards D3D11CreateDevice /
 // D3D11CreateDeviceAndSwapChain to the real system d3d11.dll, hooks
 // IDXGISwapChain::Present (vtable index 9) and draws the crosshair on top.
+//
+// In-game controls:
+//   Toggle hotkey (default F9)  — enable / disable the crosshair
+//   Cycle hotkey (default F10)  — cycle through presets from the JSON config
+//   JSON mtime poll (500 ms)    — re-read config when the launcher writes a new design
 
 #include <windows.h>
 #include <d3d11.h>
@@ -32,19 +37,83 @@ struct CrosshairConfig {
 };
 static CrosshairConfig g_cfg = { 0, 10, 4, 2, 100, 0.96f, 0.96f, 0.96f, 1.0f, true };
 
-// ── Config loader (minimal JSON, no dependencies) ──────────────────────────
-static void loadConfig(const char* path) {
+// ── In-game control state ──────────────────────────────────────────────────
+static char g_configPath[MAX_PATH] = {};
+static FILETIME g_lastMtime = {};
+static bool g_mtimeInit = false;
+static DWORD g_hotkey = 120;        // F9
+static DWORD g_cycleHotkey = 121;   // F10
+static int g_presetIndex = 0;
+#define MAX_PRESETS 16
+static CrosshairConfig g_presets[MAX_PRESETS];
+static int g_presetCount = 0;
+static HANDLE g_configThread = nullptr;
+static volatile bool g_threadRunning = false;
+
+// ── Config field parser ────────────────────────────────────────────────────
+static void parseFields(const char* buf, CrosshairConfig* cfg) {
+    auto key = [&](const char* k) -> const char* {
+        char pat[64]; snprintf(pat, sizeof(pat), "\"%s\"", k);
+        const char* p = strstr(buf, pat);
+        if (!p) return nullptr;
+        p = strchr(p + strlen(pat), ':');
+        return p ? p + 1 : nullptr;
+    };
+    const char* v;
+    if ((v = key("shape")))     cfg->shape = atoi(v);
+    if ((v = key("size")))      cfg->size = atoi(v);
+    if ((v = key("gap")))       cfg->gap = atoi(v);
+    if ((v = key("thickness"))) cfg->thickness = atoi(v);
+    if ((v = key("stretch")))   cfg->stretch = atoi(v);
+    if ((v = key("r")))         cfg->r = (float)atof(v);
+    if ((v = key("g")))         cfg->g = (float)atof(v);
+    if ((v = key("b")))         cfg->b = (float)atof(v);
+    if ((v = key("opacity")))   cfg->opacity = (float)atof(v);
+    if (strstr(buf, "\"outline\": false")) cfg->outline = false;
+    if (strstr(buf, "\"outline\": true"))  cfg->outline = true;
+}
+
+// ── Hotkey management ──────────────────────────────────────────────────────
+static void applyHotkeys() {
+    UnregisterHotKey(nullptr, 1);
+    UnregisterHotKey(nullptr, 2);
+    if (g_hotkey) RegisterHotKey(nullptr, 1, 0, g_hotkey);
+    if (g_cycleHotkey) RegisterHotKey(nullptr, 2, 0, g_cycleHotkey);
+}
+
+// ── Preset cycling ─────────────────────────────────────────────────────────
+static void cyclePreset() {
+    if (g_presetCount <= 1) return;
+    g_presetIndex = (g_presetIndex + 1) % g_presetCount;
+    g_cfg = g_presets[g_presetIndex];
+}
+
+// ── Full config loader ─────────────────────────────────────────────────────
+static void loadConfigFull(const char* path, bool registerHotkeys = true) {
     FILE* f = fopen(path, "r");
     if (!f) return;
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
+    if (len <= 0 || len > 65536) { fclose(f); return; }
     char* buf = (char*)malloc(len + 1);
     if (!buf) { fclose(f); return; }
     fread(buf, 1, len, f);
     buf[len] = 0;
     fclose(f);
 
+    // Parse top-level fields (null-terminate at "presets" to avoid matching preset fields)
+    char* presetsPos = strstr(buf, "\"presets\"");
+    char savedChar = 0;
+    if (presetsPos) { savedChar = *presetsPos; *presetsPos = 0; }
+    parseFields(buf, &g_cfg);
+    if (presetsPos) *presetsPos = savedChar;
+
+    // Parse enabled
+    if (strstr(buf, "\"enabled\": true"))  g_enabled = true;
+    if (strstr(buf, "\"enabled\": false")) g_enabled = false;
+
+    // Parse hotkeys and preset index
     auto key = [&](const char* k) -> const char* {
         char pat[64]; snprintf(pat, sizeof(pat), "\"%s\"", k);
         char* p = strstr(buf, pat);
@@ -53,18 +122,79 @@ static void loadConfig(const char* path) {
         return p ? p + 1 : nullptr;
     };
     const char* v;
-    if ((v = key("shape")))     g_cfg.shape = atoi(v);
-    if ((v = key("size")))      g_cfg.size = atoi(v);
-    if ((v = key("gap")))       g_cfg.gap = atoi(v);
-    if ((v = key("thickness"))) g_cfg.thickness = atoi(v);
-    if ((v = key("stretch")))   g_cfg.stretch = atoi(v);
-    if ((v = key("r")))         g_cfg.r = (float)atof(v);
-    if ((v = key("g")))         g_cfg.g = (float)atof(v);
-    if ((v = key("b")))         g_cfg.b = (float)atof(v);
-    if ((v = key("opacity")))   g_cfg.opacity = (float)atof(v);
-    if (strstr(buf, "\"outline\": false")) g_cfg.outline = false;
-    if (strstr(buf, "\"outline\": true"))  g_cfg.outline = true;
+    if ((v = key("hotkey"))) {
+        int hk = atoi(v);
+        if (hk >= 8 && hk <= 254) g_hotkey = (DWORD)hk;
+    }
+    if ((v = key("cycleHotkey"))) {
+        int hk = atoi(v);
+        if (hk >= 8 && hk <= 254) g_cycleHotkey = (DWORD)hk;
+    }
+    if ((v = key("presetIndex"))) g_presetIndex = atoi(v);
+
+    // Parse presets array
+    g_presetCount = 0;
+    if (presetsPos) {
+        char* bracket = strchr(presetsPos, '[');
+        if (bracket) {
+            char* p = bracket + 1;
+            while (g_presetCount < MAX_PRESETS) {
+                p = strchr(p, '{');
+                if (!p) break;
+                char* end = strchr(p, '}');
+                if (!end) break;
+                int blockLen = (int)(end - p + 1);
+                char block[512];
+                if (blockLen < (int)sizeof(block)) {
+                    memcpy(block, p, blockLen);
+                    block[blockLen] = 0;
+                    CrosshairConfig preset = g_cfg;
+                    parseFields(block, &preset);
+                    g_presets[g_presetCount++] = preset;
+                }
+                p = end + 1;
+                while (*p == ',' || *p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
+                if (*p == ']' || *p != '{') break;
+            }
+        }
+    }
+    if (g_presetIndex >= g_presetCount) g_presetIndex = 0;
+
     free(buf);
+    if (registerHotkeys) applyHotkeys();
+}
+
+// ── Mtime check ────────────────────────────────────────────────────────────
+static void checkConfigMtime() {
+    WIN32_FILE_ATTRIBUTE_DATA attrs;
+    if (!GetFileAttributesExA(g_configPath, GetFileExInfoStandard, &attrs)) return;
+    if (!g_mtimeInit) {
+        g_lastMtime = attrs.ftLastWriteTime;
+        g_mtimeInit = true;
+        return;
+    }
+    if (memcmp(&attrs.ftLastWriteTime, &g_lastMtime, sizeof(FILETIME)) == 0) return;
+    g_lastMtime = attrs.ftLastWriteTime;
+    loadConfigFull(g_configPath);
+}
+
+// ── Config thread (hotkeys + mtime polling) ────────────────────────────────
+static DWORD WINAPI configThread(LPVOID) {
+    applyHotkeys();
+    MSG msg;
+    while (g_threadRunning) {
+        DWORD result = MsgWaitForMultipleObjects(0, nullptr, FALSE, 500, QS_ALLINPUT);
+        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_HOTKEY) {
+                if (msg.wParam == 1) g_enabled = !g_enabled;
+                else if (msg.wParam == 2) cyclePreset();
+            }
+        }
+        checkConfigMtime();
+    }
+    UnregisterHotKey(nullptr, 1);
+    UnregisterHotKey(nullptr, 2);
+    return 0;
 }
 
 // ── HLSL shader (full-screen triangle, pixel-space math) ──────────────────
@@ -239,7 +369,18 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         GetModuleFileNameA(h, path, MAX_PATH);
         char* s = strrchr(path, '\\');
         if (s) { *s = 0; strcat_s(path, MAX_PATH, "\\fdzl_crosshair.json"); }
-        loadConfig(path);
+        strncpy_s(g_configPath, MAX_PATH, path, _TRUNCATE);
+        loadConfigFull(g_configPath, false);
+        g_threadRunning = true;
+        g_configThread = CreateThread(nullptr, 0, configThread, nullptr, 0, nullptr);
+    }
+    if (reason == DLL_PROCESS_DETACH) {
+        g_threadRunning = false;
+        if (g_configThread) {
+            WaitForSingleObject(g_configThread, 2000);
+            CloseHandle(g_configThread);
+            g_configThread = nullptr;
+        }
     }
     return TRUE;
 }

@@ -44,6 +44,10 @@ let settingsBaseline;
 let reshadeState = 'none';
 let currentReshadeHotkey;
 let editedReshadeHotkey;
+let currentD3dHotkey;
+let editedD3dHotkey;
+let currentD3dCycleHotkey;
+let editedD3dCycleHotkey;
 let profileBaseline = {};
 let profileRequest = 0;
 let savingSettings = false;
@@ -975,7 +979,7 @@ function settingsChanged() {
   $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
   const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length &&
-    editedReshadeHotkey === undefined;
+    editedReshadeHotkey === undefined && editedD3dHotkey === undefined && editedD3dCycleHotkey === undefined;
   $('settings-save').disabled = savingSettings || savingCrosshair || unchanged || !$('settings-form').checkValidity() ||
     ($('video-enabled').checked && !$('video-size').value);
 }
@@ -1047,6 +1051,23 @@ async function openSettings() {
     currentReshadeHotkey = key;
     $('reshade-hotkey').value = hotkeyName(key) ?? (key ? 'VK ' + key : '—');
     $('reshade-hotkey').disabled = false;
+  }).catch(error => {
+    if (request === profileRequest && dialog.open) label('settings-status', readable(error));
+  });
+  currentD3dHotkey = editedD3dHotkey = undefined;
+  currentD3dCycleHotkey = editedD3dCycleHotkey = undefined;
+  $('d3d-hotkey').disabled = true;
+  $('d3d-hotkey').value = '';
+  $('d3d-cycle-hotkey').disabled = true;
+  $('d3d-cycle-hotkey').value = '';
+  api.d3dHotkey().then(keys => {
+    if (request !== profileRequest || !dialog.open) return;
+    currentD3dHotkey = keys.hotkey;
+    currentD3dCycleHotkey = keys.cycleHotkey;
+    $('d3d-hotkey').value = hotkeyName(keys.hotkey) ?? (keys.hotkey ? 'VK ' + keys.hotkey : '—');
+    $('d3d-cycle-hotkey').value = hotkeyName(keys.cycleHotkey) ?? (keys.cycleHotkey ? 'VK ' + keys.cycleHotkey : '—');
+    $('d3d-hotkey').disabled = false;
+    $('d3d-cycle-hotkey').disabled = false;
   }).catch(error => {
     if (request === profileRequest && dialog.open) label('settings-status', readable(error));
   });
@@ -1351,6 +1372,40 @@ hotkeyField.onkeydown = event => {
   hotkeyField.blur();
   settingsChanged();
 };
+const d3dHotkeyField = $('d3d-hotkey');
+d3dHotkeyField.onfocus = () => { d3dHotkeyField.value = ''; };
+d3dHotkeyField.onblur = () => {
+  const key = editedD3dHotkey ?? currentD3dHotkey;
+  d3dHotkeyField.value = hotkeyName(key) ?? (key ? 'VK ' + key : '—');
+};
+d3dHotkeyField.onkeydown = event => {
+  if (event.key === 'Tab') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') return d3dHotkeyField.blur();
+  if (savingSettings || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
+      !hotkeyName(event.keyCode)) return;
+  editedD3dHotkey = event.keyCode;
+  d3dHotkeyField.blur();
+  settingsChanged();
+};
+const d3dCycleHotkeyField = $('d3d-cycle-hotkey');
+d3dCycleHotkeyField.onfocus = () => { d3dCycleHotkeyField.value = ''; };
+d3dCycleHotkeyField.onblur = () => {
+  const key = editedD3dCycleHotkey ?? currentD3dCycleHotkey;
+  d3dCycleHotkeyField.value = hotkeyName(key) ?? (key ? 'VK ' + key : '—');
+};
+d3dCycleHotkeyField.onkeydown = event => {
+  if (event.key === 'Tab') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') return d3dCycleHotkeyField.blur();
+  if (savingSettings || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
+      !hotkeyName(event.keyCode)) return;
+  editedD3dCycleHotkey = event.keyCode;
+  d3dCycleHotkeyField.blur();
+  settingsChanged();
+};
 $('profile').addEventListener('input', expandEmoji);
 $('profile').addEventListener('scroll', () => { $('profile-preview').scrollLeft = $('profile').scrollLeft; });
 $('profile').addEventListener('compositionend', event => { expandEmoji(event); settingsChanged(); });
@@ -1638,12 +1693,18 @@ $('settings-form').onsubmit = async event => {
     const submitted = settingsValues();
     const { directory: edited, ...editedOptions } = submitted;
     const hotkey = editedReshadeHotkey;
+    const d3dHotkey = editedD3dHotkey;
+    const d3dCycleHotkey = editedD3dCycleHotkey;
     const dayzControls = profileChanges();
-    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls, reshadeHotkey: hotkey });
+    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls, reshadeHotkey: hotkey, d3dHotkey, d3dCycleHotkey });
     ({ directory, launchOptions: options } = saved);
     if (request === profileRequest) {
       if (hotkey !== undefined) currentReshadeHotkey = hotkey;
       editedReshadeHotkey = undefined;
+      if (d3dHotkey !== undefined) currentD3dHotkey = d3dHotkey;
+      if (d3dCycleHotkey !== undefined) currentD3dCycleHotkey = d3dCycleHotkey;
+      editedD3dHotkey = undefined;
+      editedD3dCycleHotkey = undefined;
       settingsBaseline = JSON.stringify(submitted);
       profileBaseline = { ...profileBaseline, ...dayzControls };
     }
