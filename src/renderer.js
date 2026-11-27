@@ -1029,7 +1029,6 @@ function showCrosshairDesign(value) {
     else field.value = part;
   }
   $('crosshair-mode').value = crosshairDesign.mode;
-  $('crosshair-mode-note').hidden = crosshairDesign.mode === 'overlay';
   const { mode: _m, ...designNoMode } = crosshairDesign;
   $('crosshair-preset').value = Object.keys(FDZLCrosshair.presets).find(key =>
     JSON.stringify(FDZLCrosshair.presets[key]) === JSON.stringify(designNoMode)) || '';
@@ -1046,7 +1045,6 @@ $('crosshair-preset').onchange = event => {
 };
 $('crosshair-mode').onchange = event => {
   crosshairDesign = FDZLCrosshair.normalize({ ...crosshairDesign, mode: event.target.value });
-  $('crosshair-mode-note').hidden = crosshairDesign.mode === 'overlay';
   paintCrosshair();
 };
 $('crosshair-settings').onclick = openSettings;
