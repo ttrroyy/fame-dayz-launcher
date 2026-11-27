@@ -191,10 +191,18 @@
       </details>
     </div>
     <button type="button" id="cancel-join" data-text="cancel" hidden></button>
-    <span id="picked-mod-count"></span>
+    <button type="button" id="picked-mod-count" aria-haspopup="dialog" aria-controls="picked-mods-dialog"></button>
     <button type="button" id="direct-open" data-text="directConnect"></button>
     <button type="button" id="launch-picked" class="primary" data-text="launchPicked"></button>
   </footer>
+  <dialog id="picked-mods-dialog" aria-labelledby="picked-mods-title">
+    <div class="dialog-head">
+      <button type="button" data-close="picked-mods-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button>
+      <h2 id="picked-mods-title" data-text="pickedModsTitle"></h2>
+    </div>
+    <p id="picked-mods-status" role="status"></p>
+    <ul id="picked-mods-list"></ul>
+  </dialog>
   <dialog id="server-dialog" class="drawer" aria-labelledby="server-name">
     <div class="dialog-head"><button type="button" data-close="server-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 data-text="server"></h2></div>
     <section id="selection">
@@ -288,6 +296,9 @@
           <label><input id="profile-mouse" type="checkbox" disabled><span data-text="disableMouseSmoothing"></span></label>
           <label><input id="crosshair-enabled" type="checkbox"><span data-text="crosshairEnabled"></span></label>
         </div>
+        <label class="threads-row"><span data-text="reshadeHotkey"></span>
+          <input id="reshade-hotkey" class="hotkey-input" type="text" readonly data-placeholder="pressHotkey">
+        </label>
         <p id="profile-controls-status" aria-live="polite"></p>
         <div class="video-settings">
           <label class="option-check"><input id="video-enabled" type="checkbox"><span data-text="overrideVideo"></span></label>

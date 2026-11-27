@@ -22,6 +22,7 @@ const restoreBattleye = require('./battleye-repair');
 const { writeReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
 const { writeDllCrosshair, removeDllCrosshair } = require('./crosshair-dll');
 const restoreShaders = require('./shaders-repair');
+const { readHotkey, writeHotkey } = require('./reshade-hotkey');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
 const country = require('./country');
@@ -334,6 +335,12 @@ async function startGame(server, modIds, password, signal) {
     } else if (crosshair.mode === 'dll') {
       await writeDllCrosshair(directory, legacyGeometry(crosshair), resources).catch(e => console.warn('FDZL xhair:', e.message));
     }
+  }
+  const hotkey = launchOptions.reshadeHotkey;
+  if (Number.isInteger(hotkey) && hotkey >= 8 && hotkey <= 254) {
+    signal.throwIfAborted();
+    launchProgress('applyingReshadeHotkey');
+    await writeHotkey(directory, hotkey);
   }
   const video = launchOptions.video;
   let restoreConfig;
@@ -733,6 +740,7 @@ app.whenReady().then(async () => {
       output: options?.video?.output === 'windowed' ? 'windowed' : 'fullscreen',
       size: typeof options?.video?.size === 'string' ? options.video.size : '' };
     if (video.enabled) desktop.resolveMode(video.size);
+    const hotkey = options?.reshadeHotkey;
     const nextOptions = { profile, parameters, additionalMods, threads, splash: options?.splash === true,
       pause: options?.pause === true, video, noBenchmark: options?.noBenchmark === true,
       crosshairEnabled: options?.crosshairEnabled === true,
@@ -741,13 +749,22 @@ app.whenReady().then(async () => {
       trayOnLaunch: options?.trayOnLaunch === true,
       repairBattleye: options?.repairBattleye === true,
       reshadeFix: options?.repairBattleye === true && options?.reshadeFix === true,
+      reshadeHotkey: hotkey ?? launchOptions.reshadeHotkey,
       scriptDebug: options?.scriptDebug === true, runAsAdmin: options?.runAsAdmin === true };
     await mkdir(path.dirname(configPath()), { recursive: true });
-    if (typeof options?.dayzControls?.lean === 'boolean' || typeof options?.dayzControls?.mouse === 'boolean') {
+    if (hotkey !== undefined || typeof options?.dayzControls?.lean === 'boolean' || typeof options?.dayzControls?.mouse === 'boolean') {
       await requireGameStopped();
     }
     await saveProfileControls(profileFolder, profileUser, path.join(app.getPath('userData'), 'dayz-profile-backup.json'),
-      options?.dayzControls, () => writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8'));
+      options?.dayzControls, async () => {
+        const restoreHotkey = hotkey === undefined ? null : await writeHotkey(normalized, hotkey);
+        try {
+          await writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8');
+        } catch (error) {
+          await restoreHotkey?.();
+          throw error;
+        }
+      });
     launchOptions = nextOptions;
     directory = normalized;
     const nextCrosshair = availableDesign(crosshair, launchOptions.reshadeFix);
@@ -929,6 +946,7 @@ app.whenReady().then(async () => {
   });
   handle('check-game-stopped', requireGameStopped);
   handle('reshade-state', () => reshadeState());
+  handle('reshade-hotkey', () => launchOptions.reshadeHotkey ?? readHotkey(directory));
   handle('stop-dayz', stopGame);
   handle('resolve-direct', resolveDirect);
   handle('launch', async (address, picked) => {

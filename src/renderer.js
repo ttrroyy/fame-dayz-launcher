@@ -42,6 +42,8 @@ let directory;
 let options = {};
 let settingsBaseline;
 let reshadeState = 'none';
+let currentReshadeHotkey;
+let editedReshadeHotkey;
 let profileBaseline = {};
 let profileRequest = 0;
 let savingSettings = false;
@@ -460,6 +462,7 @@ api.onWorkshopProgress((id, progress) => {
 
 function showPickedCount() {
   label('picked-mod-count', tr('pickedCount', fmt(pickedMods.size)));
+  if ($('picked-mods-dialog').open) renderPickedMods();
   $('launch-picked').disabled = joining;
   $('launch-picked').setAttribute('aria-disabled', String(joining || stoppingGame));
   $('mods-pick-all').disabled = libraryBusy || changingSubscriptions ||
@@ -467,6 +470,30 @@ function showPickedCount() {
   $('mod-reset').disabled = !pickedMods.size;
   $('mods-unsubscribe-picked').disabled = !pickedMods.size || changingSubscriptions;
 }
+
+function renderPickedMods() {
+  const names = new Map([...library, ...(selectedMods ?? [])].map(mod => [mod.id, mod.name]));
+  const entries = [...pickedMods].map(id => {
+    const row = document.createElement('li');
+    const name = names.get(id);
+    const workshopId = 'Workshop #' + id;
+    row.textContent = name || workshopId;
+    if (name && name !== workshopId) {
+      const detail = document.createElement('small');
+      detail.textContent = workshopId;
+      row.append(detail);
+    }
+    return row;
+  });
+  $('picked-mods-list').replaceChildren(...entries);
+  label('picked-mods-status', !entries.length ? tr('noPickedMods') : libraryBusy ? tr('checkingMods') : '');
+}
+
+$('picked-mod-count').onclick = () => {
+  renderPickedMods();
+  $('picked-mods-dialog').showModal();
+  if (pickedMods.size && !library.length) loadLibrary();
+};
 
 function savePickedMods() {
   localStorage.setItem('fdzl-launch-mods', JSON.stringify([...pickedMods]));
@@ -947,7 +974,8 @@ function settingsChanged() {
   if (!repairEnabled || reshadeState === 'none') $('reshade-fix').checked = false;
   $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
-  const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length;
+  const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length &&
+    editedReshadeHotkey === undefined;
   $('settings-save').disabled = savingSettings || savingCrosshair || unchanged || !$('settings-form').checkValidity() ||
     ($('video-enabled').checked && !$('video-size').value);
 }
@@ -1011,6 +1039,17 @@ async function openSettings() {
   $('no-pause').checked = Boolean(options.pause);
   $('crosshair-enabled').checked = Boolean(options.crosshairEnabled);
   $('repair-battleye').checked = Boolean(options.repairBattleye);
+  currentReshadeHotkey = editedReshadeHotkey = undefined;
+  $('reshade-hotkey').disabled = true;
+  $('reshade-hotkey').value = '';
+  api.reshadeHotkey().then(key => {
+    if (request !== profileRequest || !dialog.open) return;
+    currentReshadeHotkey = key;
+    $('reshade-hotkey').value = hotkeyName(key) ?? (key ? 'VK ' + key : '—');
+    $('reshade-hotkey').disabled = false;
+  }).catch(error => {
+    if (request === profileRequest && dialog.open) label('settings-status', readable(error));
+  });
   reshadeState = null;
   $('reshade-fix').checked = Boolean(options.reshadeFix);
   api.reshadeState().then(state => {
@@ -1280,6 +1319,36 @@ $('check-updates').onclick = async event => {
   }
 };
 $('settings-form').oninput = settingsChanged;
+function hotkeyName(key) {
+  if (key >= 48 && key <= 57 || key >= 65 && key <= 90) return String.fromCharCode(key);
+  if (key >= 96 && key <= 105) return 'Num ' + (key - 96);
+  if (key >= 112 && key <= 135) return 'F' + (key - 111);
+  return {
+    8: 'Backspace', 13: 'Enter', 19: 'Pause', 20: 'Caps Lock', 32: 'Space',
+    33: 'Page Up', 34: 'Page Down', 35: 'End', 36: 'Home', 37: '←', 38: '↑', 39: '→', 40: '↓',
+    45: 'Insert', 46: 'Delete', 93: 'Menu', 106: 'Num *', 107: 'Num +', 109: 'Num −',
+    110: 'Num .', 111: 'Num /', 144: 'Num Lock', 145: 'Scroll Lock', 186: ';', 187: '=',
+    188: ',', 189: '−', 190: '.', 191: '/', 192: '`', 219: '[', 220: '\\', 221: ']', 222: "'", 226: '<',
+  }[key];
+}
+
+const hotkeyField = $('reshade-hotkey');
+hotkeyField.onfocus = () => { hotkeyField.value = ''; };
+hotkeyField.onblur = () => {
+  const key = editedReshadeHotkey ?? currentReshadeHotkey;
+  hotkeyField.value = hotkeyName(key) ?? (key ? 'VK ' + key : '—');
+};
+hotkeyField.onkeydown = event => {
+  if (event.key === 'Tab') return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === 'Escape') return hotkeyField.blur();
+  if (savingSettings || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
+      !hotkeyName(event.keyCode)) return;
+  editedReshadeHotkey = event.keyCode;
+  hotkeyField.blur();
+  settingsChanged();
+};
 $('profile').addEventListener('input', expandEmoji);
 $('profile').addEventListener('scroll', () => { $('profile-preview').scrollLeft = $('profile').scrollLeft; });
 $('profile').addEventListener('compositionend', event => { expandEmoji(event); settingsChanged(); });
@@ -1562,10 +1631,13 @@ $('settings-form').onsubmit = async event => {
     const old = directory;
     const submitted = settingsValues();
     const { directory: edited, ...editedOptions } = submitted;
+    const hotkey = editedReshadeHotkey;
     const dayzControls = profileChanges();
-    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls });
+    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls, reshadeHotkey: hotkey });
     ({ directory, launchOptions: options } = saved);
     if (request === profileRequest) {
+      if (hotkey !== undefined) currentReshadeHotkey = hotkey;
+      editedReshadeHotkey = undefined;
       settingsBaseline = JSON.stringify(submitted);
       profileBaseline = { ...profileBaseline, ...dayzControls };
     }

@@ -220,7 +220,15 @@ td.row-actions { padding-inline: 3px; white-space: nowrap; text-align: center; }
 #launch-status { flex: 1 1 0; color: var(--ink); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #launch-picked:disabled { opacity: .75; }
 #launch-log { position: relative; flex-shrink: 0; }
-#launch-log summary { cursor: pointer; color: var(--muted); }
+#launch-log summary, #picked-mod-count { display: inline-flex; align-items: center; justify-content: center;
+  vertical-align: middle; height: 30px; padding: 0 6px; gap: 6px; line-height: 18px; white-space: nowrap;
+  color: var(--muted); cursor: pointer; border: 0; border-radius: 5px; background: transparent; }
+#launch-log summary { list-style: none; }
+#launch-log summary::-webkit-details-marker { display: none; }
+#launch-log summary::before { content: ""; width: 0; height: 0; border-block: 4px solid transparent;
+  border-inline-start: 6px solid currentColor; }
+#launch-log[open] summary::before { transform: rotate(90deg); }
+#launch-log summary:hover, #picked-mod-count:hover { color: var(--ink); }
 .launch-log-panel { position: absolute; z-index: 2; bottom: 100%; right: 0; margin-bottom: 9px;
   padding: 8px 14px; width: min(40vw, 475px); border: 1px solid var(--edge); border-radius: 5px; background: var(--rail); }
 #clear-launch-log { display: block; margin: 0 0 4px auto; }
@@ -229,7 +237,13 @@ td.row-actions { padding-inline: 3px; white-space: nowrap; text-align: center; }
 #launch-entries li[data-level="error"] { color: #f2bcbc; }
 #launch-entries li > p { padding: 2px 0 0 8ch; font-size: 12px; }
 #launch-entries time { margin-right: 8px; }
-#picked-mod-count { color: var(--muted); white-space: nowrap; }
+#picked-mods-status { margin-block: 10px; }
+#picked-mods-status:empty { display: none; }
+#picked-mods-list { max-height: 48vh; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
+#picked-mods-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 8px 2px; overflow-wrap: anywhere; }
+#picked-mods-list li + li { border-top: 1px solid var(--edge); }
+#picked-mods-list small { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
 dialog { color: var(--ink); background: var(--rail); border: 1px solid #414146; border-radius: 8px; padding: 23px; width: min(485px, 80vw); }
 dialog::backdrop { background: #050507a8; }
 dialog.drawer { position: fixed; left: auto; right: 0; top: 42px; height: calc(100% - 42px); max-height: none; max-width: 100%; margin: 0; border-radius: 0; border-width: 0 0 0 1px; }
@@ -306,6 +320,7 @@ dialog form { display: grid; gap: 12px; }
 .profile-glyph img { position: absolute; left: 50%; top: calc(50% - 1px); width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .threads-row input { width: 58px; text-align: center; appearance: textfield; }
+.threads-row .hotkey-input { width: 130px; cursor: pointer; }
 .threads-row input::-webkit-inner-spin-button,
 .threads-row input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 #profile-controls-status:empty { display: none; }
