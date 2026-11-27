@@ -1125,6 +1125,7 @@ async function openSettings() {
 
 const crosshairFields = [...document.querySelectorAll('[data-crosshair]')];
 const reshadeMode = $('crosshair-mode').querySelector('[value="reshade"]');
+const d3dMode = $('crosshair-mode').querySelector('[value="dll"]');
 let savedCrosshair;
 let savingCrosshair = false;
 const crosshairValues = [...document.querySelectorAll('[data-crosshair-value]')];
@@ -1163,6 +1164,7 @@ function showCrosshairDesign(value) {
 
 function syncCrosshairMode() {
   reshadeMode.disabled = !options.reshadeFix;
+  d3dMode.disabled = Boolean(options.reshadeFix);
   if (savedCrosshair) savedCrosshair = FDZLCrosshair.availableDesign(savedCrosshair, options.reshadeFix);
   showCrosshairDesign(FDZLCrosshair.availableDesign(crosshairDesign, options.reshadeFix));
 }

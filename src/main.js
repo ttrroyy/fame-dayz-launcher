@@ -800,7 +800,7 @@ app.whenReady().then(async () => {
       crosshair = nextCrosshair;
       await writeFile(crosshairFile, JSON.stringify(crosshair), 'utf8')
         .catch(error => console.warn('FDZL crosshair:', error.message));
-      await removeReshadeCrosshair(directory).catch(() => {});
+      if (nextCrosshair.mode === 'dll') await removeReshadeCrosshair(directory).catch(() => {});
     }
     await applyReshadeFix(nextOptions.reshadeFix, { throwIfAborted() {} }).catch(error => {
       console.warn('FDZL ReShade:', error.message);

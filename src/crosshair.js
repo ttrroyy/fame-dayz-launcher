@@ -81,7 +81,9 @@
   }
 
   function availableDesign(design, reshadeFix) {
-    return design.mode === 'reshade' && !reshadeFix ? { ...design, mode: 'dll' } : design;
+    if (design.mode === 'overlay') return design;
+    const mode = reshadeFix ? 'reshade' : 'dll';
+    return design.mode === mode ? design : { ...design, mode };
   }
 
   const api = { viewport, presets, normalize, fromStored, svg, legacyGeometry, availableDesign };
