@@ -1487,7 +1487,11 @@ function logLaunchError(stage, error) {
   logLaunch(tr('launchErrorAt', stage, message), 'error', detail && detail !== message ? detail : '');
 }
 
-api.onLaunchProgress(stage => {
+api.onLaunchProgress((stage, detail) => {
+  if (detail) {
+    logLaunch(tr(stage), 'error', detail);
+    return;
+  }
   if (activeLaunch?.stopRequested) return;
   if (activeLaunch) activeLaunch.stage = tr(stage);
   logLaunch(tr(stage));

@@ -1,4 +1,6 @@
-const { copyFile, writeFile, rm } = require('node:fs/promises');
+const { COPYFILE_EXCL } = require('node:fs').constants;
+const { randomUUID } = require('node:crypto');
+const { copyFile, link, lstat, readFile, writeFile, rm } = require('node:fs/promises');
 const path = require('node:path');
 
 function designToConfig(design) {
@@ -19,20 +21,94 @@ function designToConfig(design) {
   };
 }
 
-async function writeDllCrosshair(directory, design, resourcesPath) {
-  if (!directory) return;
-  const dllSource = path.join(resourcesPath, 'fix', 'fdzl_crosshair.dll');
-  const dllTarget = path.join(directory, 'd3d11.dll');
-  await copyFile(dllSource, dllTarget);
-  const config = designToConfig(design);
-  const configPath = path.join(directory, 'fdzl_crosshair.json');
-  await writeFile(configPath, JSON.stringify(config, null, 2), 'utf8');
+async function readDll(file) {
+  const entry = await lstat(file).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (!entry) return null;
+  if (!entry.isFile()) throw new Error('DLL не является обычным файлом: ' + file);
+  return readFile(file);
 }
 
-async function removeDllCrosshair(directory) {
-  if (!directory) return;
-  await rm(path.join(directory, 'd3d11.dll'), { force: true }).catch(() => {});
-  await rm(path.join(directory, 'fdzl_crosshair.json'), { force: true }).catch(() => {});
+function isReshadeDll(bytes) {
+  return bytes?.subarray(0, 2).toString() === 'MZ' && bytes.includes('ReShadeVersion\0');
 }
 
-module.exports = { designToConfig, writeDllCrosshair, removeDllCrosshair };
+function dllPaths(directory, resourcesPath) {
+  return {
+    source: path.join(resourcesPath, 'fix', 'fdzl_crosshair.dll'),
+    d3d: path.join(directory, 'd3d11.dll'),
+    dxgi: path.join(directory, 'dxgi.dll'),
+    backup: path.join(directory, 'fdzl-reshade-backup.dll'),
+  };
+}
+
+async function removeMatching(file, expected) {
+  if (!(await readDll(file))?.equals(expected)) throw new Error('DLL изменилась во время операции: ' + file);
+  await rm(file);
+}
+
+async function copyVerified(file, target, expected) {
+  const temporary = target + '.' + randomUUID() + '.tmp';
+  try {
+    await copyFile(file, temporary, COPYFILE_EXCL);
+    if (!(await readDll(temporary))?.equals(expected)) throw new Error('Не удалось проверить копию DLL: ' + target);
+    // Make the verified copy visible in one operation, without replacing a file at its destination.
+    await link(temporary, target);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {});
+  }
+}
+
+async function moveReshadeDll(file, target, expected) {
+  await copyVerified(file, target, expected);
+  await removeMatching(file, expected);
+}
+
+async function removeDllCrosshair(directory, resourcesPath, reshadeFix) {
+  if (!directory) return;
+  const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
+  const [owned, d3dBytes, saved] = await Promise.all([readDll(source), readDll(d3d), readDll(backup)]);
+  const hasHook = Boolean(owned && d3dBytes?.equals(owned));
+  if (saved) {
+    if (!isReshadeDll(saved)) throw new Error('Резервный файл ReShade не распознан: ' + backup);
+    const target = reshadeFix ? d3d : dxgi;
+    const targetBytes = reshadeFix ? d3dBytes : await readDll(dxgi);
+    if (targetBytes && !(reshadeFix && hasHook) && !targetBytes.equals(saved)) {
+      throw new Error('Не удалось вернуть ReShade: файл ' + target + ' уже занят. Резервная копия: ' + backup);
+    }
+    if (hasHook) await removeMatching(d3d, owned);
+    if (!targetBytes || reshadeFix && hasHook) await copyVerified(backup, target, saved);
+    if (!(await readDll(target))?.equals(saved)) throw new Error('Не удалось проверить восстановленный ReShade: ' + target);
+    const other = reshadeFix ? dxgi : d3d;
+    if ((await readDll(other))?.equals(saved)) await removeMatching(other, saved);
+    await removeMatching(backup, saved);
+  } else if (hasHook) {
+    await removeMatching(d3d, owned);
+  }
+  if (hasHook) await rm(path.join(directory, 'fdzl_crosshair.json'), { force: true });
+}
+
+async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix) {
+  const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
+  const [hook, d3dBytes, dxgiBytes] = await Promise.all([readDll(source), readDll(d3d), readDll(dxgi)]);
+  if (!hook) throw new Error('DLL прицела FDZL отсутствует в сборке.');
+  if (d3dBytes && !isReshadeDll(d3dBytes)) throw new Error('d3d11.dll занят другой программой.');
+  if (d3dBytes && isReshadeDll(dxgiBytes)) throw new Error('Найдены две DLL ReShade. Оба файла сохранены.');
+  const original = d3dBytes ? d3d : isReshadeDll(dxgiBytes) ? dxgi : null;
+  try {
+    if (original) {
+      const bytes = d3dBytes || dxgiBytes;
+      await moveReshadeDll(original, backup, bytes);
+    }
+    await copyVerified(source, d3d, hook);
+    await writeFile(path.join(directory, 'fdzl_crosshair.json'), JSON.stringify(designToConfig(design), null, 2), 'utf8');
+  } catch (error) {
+    try { await removeDllCrosshair(directory, resourcesPath, reshadeFix); }
+    catch (restoreError) { throw new Error(error.message + ' ' + restoreError.message); }
+    throw error;
+  }
+}
+
+module.exports = { designToConfig, readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair };
