@@ -942,12 +942,13 @@ function settingsValues() {
 }
 
 function settingsChanged() {
-  $('reshade-fix').disabled = !$('repair-battleye').checked || reshadeState === 'none';
-  if (($('reshade-fix').disabled) && $('reshade-fix').checked) $('reshade-fix').checked = false;
+  const repairEnabled = $('repair-battleye').checked;
+  $('reshade-fix').disabled = !repairEnabled || !reshadeState || reshadeState === 'none';
+  if (!repairEnabled || reshadeState === 'none') $('reshade-fix').checked = false;
   $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
   const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length;
-  $('settings-save').disabled = savingSettings || unchanged || !$('settings-form').checkValidity() ||
+  $('settings-save').disabled = savingSettings || savingCrosshair || unchanged || !$('settings-form').checkValidity() ||
     ($('video-enabled').checked && !$('video-size').value);
 }
 
@@ -1010,6 +1011,7 @@ async function openSettings() {
   $('no-pause').checked = Boolean(options.pause);
   $('crosshair-enabled').checked = Boolean(options.crosshairEnabled);
   $('repair-battleye').checked = Boolean(options.repairBattleye);
+  reshadeState = null;
   $('reshade-fix').checked = Boolean(options.reshadeFix);
   api.reshadeState().then(state => {
     if (request !== profileRequest || !dialog.open) return;
@@ -1083,6 +1085,9 @@ async function openSettings() {
 }
 
 const crosshairFields = [...document.querySelectorAll('[data-crosshair]')];
+const reshadeMode = $('crosshair-mode').querySelector('[value="reshade"]');
+let savedCrosshair;
+let savingCrosshair = false;
 const crosshairValues = [...document.querySelectorAll('[data-crosshair-value]')];
 const crosshairGroups = [...document.querySelectorAll(
   '[data-crosshair-cross], [data-crosshair-stroke], [data-crosshair-unlinked], [data-crosshair-outline]')];
@@ -1113,6 +1118,14 @@ function showCrosshairDesign(value) {
     JSON.stringify(FDZLCrosshair.normalize({ ...FDZLCrosshair.presets[key], mode: crosshairDesign.mode })) ===
       JSON.stringify(crosshairDesign)) || '';
   paintCrosshair();
+  $('save-crosshair').disabled = savingCrosshair || savingSettings || !savedCrosshair ||
+    JSON.stringify(crosshairDesign) === JSON.stringify(savedCrosshair);
+}
+
+function syncCrosshairMode() {
+  reshadeMode.disabled = !options.reshadeFix;
+  if (savedCrosshair) savedCrosshair = FDZLCrosshair.availableDesign(savedCrosshair, options.reshadeFix);
+  showCrosshairDesign(FDZLCrosshair.availableDesign(crosshairDesign, options.reshadeFix));
 }
 for (const field of crosshairFields) field.addEventListener('input', () => {
   const value = field.type === 'checkbox' ? field.checked : field.type === 'range' ? field.valueAsNumber : field.value;
@@ -1122,16 +1135,31 @@ $('crosshair-preset').onchange = event => {
   if (event.target.value) showCrosshairDesign({ ...FDZLCrosshair.presets[event.target.value], mode: crosshairDesign.mode });
 };
 $('crosshair-mode').onchange = event => {
-  showCrosshairDesign({ ...crosshairDesign, mode: event.target.value });
+  showCrosshairDesign(FDZLCrosshair.availableDesign({ ...crosshairDesign, mode: event.target.value }, options.reshadeFix));
 };
 $('save-crosshair').onclick = async () => {
+  if ($('save-crosshair').disabled) return;
+  const submitted = crosshairDesign;
+  savingCrosshair = true;
+  $('save-crosshair').disabled = true;
+  settingsChanged();
+  setStatus('crosshair-status', '');
   try {
-    await api.setCrosshair(crosshairDesign);
-    setStatus('crosshair-status', tr('crosshairSaved'), true);
-  } catch (error) { setStatus('crosshair-status', readable(error)); }
+    savedCrosshair = await api.setCrosshair(submitted);
+    if (crosshairDesign === submitted) crosshairDesign = savedCrosshair;
+  } catch (error) {
+    setStatus('crosshair-status', readable(error));
+  } finally {
+    savingCrosshair = false;
+    syncCrosshairMode();
+    settingsChanged();
+  }
 };
 showCrosshairDesign(crosshairDesign);
-api.crosshair().then(showCrosshairDesign).catch(error => setStatus('crosshair-status', readable(error)));
+api.crosshair().then(design => {
+  savedCrosshair = FDZLCrosshair.normalize(design);
+  showCrosshairDesign(savedCrosshair);
+}).catch(error => setStatus('crosshair-status', readable(error)));
 
 function renderUpdates() {
   const history = $('release-history');
@@ -1524,8 +1552,9 @@ $('direct-dialog').addEventListener('close', () => {
 });
 $('settings-form').onsubmit = async event => {
   event.preventDefault();
-  if (savingSettings) return;
+  if (savingSettings || savingCrosshair) return;
   savingSettings = true;
+  $('save-crosshair').disabled = true;
   settingsChanged();
   const request = profileRequest;
   label('settings-status', '');
@@ -1545,6 +1574,7 @@ $('settings-form').onsubmit = async event => {
     if (request === profileRequest) label('settings-status', readable(error));
   } finally {
     savingSettings = false;
+    syncCrosshairMode();
     settingsChanged();
   }
 };
@@ -1587,6 +1617,7 @@ restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
+  syncCrosshairMode();
   automaticPingAllowed ??= result.automaticPing;
   const cached = await api.cachedCatalog();
   if (cached.length) setRows(cached);

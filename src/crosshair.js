@@ -80,7 +80,11 @@
     };
   }
 
-  const api = { viewport, presets, normalize, fromStored, svg, legacyGeometry };
+  function availableDesign(design, reshadeFix) {
+    return design.mode === 'reshade' && !reshadeFix ? { ...design, mode: 'dll' } : design;
+  }
+
+  const api = { viewport, presets, normalize, fromStored, svg, legacyGeometry, availableDesign };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.FDZLCrosshair = api;
 })();

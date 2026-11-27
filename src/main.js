@@ -12,7 +12,8 @@ const path = require('node:path');
 const { userInfo } = require('node:os');
 const desktop = require('./desktop');
 const { prepareGameVideo } = require('./dayz-video');
-const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair, legacyGeometry } = require('./crosshair');
+const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair,
+  legacyGeometry, availableDesign } = require('./crosshair');
 const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
@@ -609,6 +610,7 @@ app.whenReady().then(async () => {
   const savedProfile = savedLaunchOptions.profile;
   launchOptions = { splash: true, threads: 8, ...savedLaunchOptions,
     profile: typeof savedProfile === 'string' && savedProfile.trim() || 'Survivor' };
+  crosshair = availableDesign(crosshair, launchOptions.reshadeFix);
   directory = await validInstall(saved?.directory) ? normalizeInstallPath(saved.directory) : await findDayz();
   window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 730, minHeight: 460,
@@ -665,7 +667,8 @@ app.whenReady().then(async () => {
   handle('display-modes', desktop.displayChoices);
   handle('crosshair', () => crosshair);
   handle('set-crosshair', async input => {
-    const design = normalizeCrosshair(input);
+    const design = availableDesign(normalizeCrosshair(input), launchOptions.reshadeFix);
+    if (JSON.stringify(design) === JSON.stringify(crosshair)) return crosshair;
     await mkdir(path.dirname(crosshairFile), { recursive: true });
     await writeFile(crosshairFile, JSON.stringify(design), 'utf8');
     crosshair = design;
@@ -747,6 +750,13 @@ app.whenReady().then(async () => {
       options?.dayzControls, () => writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8'));
     launchOptions = nextOptions;
     directory = normalized;
+    const nextCrosshair = availableDesign(crosshair, launchOptions.reshadeFix);
+    if (nextCrosshair !== crosshair) {
+      crosshair = nextCrosshair;
+      await writeFile(crosshairFile, JSON.stringify(crosshair), 'utf8')
+        .catch(error => console.warn('FDZL crosshair:', error.message));
+      await removeReshadeCrosshair(directory).catch(() => {});
+    }
     await applyReshadeFix(nextOptions.reshadeFix, { throwIfAborted() {} }).catch(error => console.warn('FDZL reshade:', error.message));
     configureOverlay();
     return { directory, launchOptions };

@@ -50,7 +50,6 @@ const strings = {
   crosshairOutlineEnabled: ['Включить обводку', 'Enable outline', 'Увімкнути контур'],
   crosshairOutlineWidth: ['Толщина обводки', 'Outline width', 'Товщина контуру'],
   crosshairOutlineColor: ['Цвет обводки', 'Outline color', 'Колір контуру'],
-  crosshairSaved: ['Прицел сохранён.', 'Crosshair saved.', 'Приціл збережено.'],
   launcherAdmin: ['Запускать лаунчер от администратора', 'Run the launcher as administrator', 'Запускати лаунчер від адміністратора'],
   launcherAdminTip: ['Рекомендуется для работы прицела в полноэкранном режиме.',
     'Recommended for using the crosshair in fullscreen mode.',

@@ -131,7 +131,7 @@
         <div class="crosshair-fields">
           <label><span data-text="crosshairMode"></span><select id="crosshair-mode">
             <option value="overlay" data-text="crosshairModeOverlay"></option>
-            <option value="reshade" data-text="crosshairModeReshade"></option>
+            <option value="reshade" data-text="crosshairModeReshade" disabled></option>
             <option value="dll" data-text="crosshairModeDll"></option>
           </select></label>
           <label><span data-text="crosshairPreset"></span><select id="crosshair-preset">
@@ -170,7 +170,7 @@
           <label class="crosshair-range" data-crosshair-outline><span data-text="crosshairOutlineWidth"></span><input data-crosshair="outlineWidth" type="range" min=".25" max="4" step="0.25"><span data-crosshair-value="outlineWidth" aria-hidden="true"></span></label>
           <label data-crosshair-outline><span data-text="crosshairOutlineColor"></span><input data-crosshair="outlineColor" type="color"></label>
           </fieldset>
-          <button type="button" id="save-crosshair" class="primary" data-text="save"></button>
+          <button type="button" id="save-crosshair" class="primary" data-text="save" disabled></button>
           <p id="crosshair-status" role="status"></p>
         </div>
       </div>

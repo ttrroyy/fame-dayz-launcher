@@ -44,6 +44,7 @@ select {
   select option:is(:hover, :focus-visible):not(:checked) { background: #343438; }
   select option:focus-visible { outline: 1px solid #797980; outline-offset: -1px; }
   select option:checked { color: #141416; background: #f0f0f1; }
+  select option:disabled { color: #77777e; background: var(--panel); }
 }
 input[type="checkbox"] {
   appearance: none; display: inline-grid; place-items: center; padding: 0; width: 14px; height: 14px;
