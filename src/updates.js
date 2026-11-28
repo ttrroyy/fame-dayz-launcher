@@ -1,10 +1,15 @@
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
+const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { createReadStream, createWriteStream } = require('node:fs');
+const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { pipeline } = require('node:stream/promises');
+const { once } = require('node:events');
 const path = require('node:path');
 
 const ownerRepo = 'ttrroyy/fame-dayz-launcher';
 const releasesUrl = 'https://github.com/' + ownerRepo + '/releases';
-const releaseEndpoint = 'repos/' + ownerRepo + '/releases/latest';
+const releaseEndpoint = 'https://api.github.com/repos/' + ownerRepo + '/releases';
 
 function versionParts(version) {
   const match = typeof version === 'string' && /^v?(\d+)\.(\d+)(?:\.(\d+))?$/u.exec(version);
@@ -43,27 +48,69 @@ function releaseUpdate(release, current, distribution) {
     available,
     notes: valid && typeof release.body === 'string' ? release.body.trim() : '',
     downloadUrl: asset ? releasesUrl + '/download/' + encodeURIComponent(tag) + '/' + encodeURIComponent(asset.name) : null,
+    asset: asset ? { tag, name: asset.name, digest: asset.digest } : null,
   };
 }
 
 async function findRelease(current, distribution) {
-  let release;
+  const releases = [];
+  const signal = AbortSignal.timeout(5500);
   try {
-    const response = await fetch('https://api.github.com/' + releaseEndpoint, {
-      headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5500),
-    });
-    if (response.ok) release = await response.json();
+    for (let page = 1; ; page++) {
+      const response = await fetch(releaseEndpoint + '?per_page=100&page=' + page, {
+        headers: { Accept: 'application/vnd.github+json' }, signal,
+      });
+      if (!response.ok) break;
+      const batch = await response.json();
+      if (!Array.isArray(batch)) break;
+      releases.push(...batch.filter(release => versionParts(release?.tag_name) &&
+        !release.draft && !release.prerelease && !newerThan('0.1.0', release.tag_name)));
+      if (batch.length < 100) break;
+    }
   } catch {}
-  if (!release) {
-    try {
-      const gh = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'GitHub CLI', 'gh.exe');
-      const result = await promisify(execFile)(gh, [
-        'api', releaseEndpoint,
-      ], { timeout: 8500, windowsHide: true });
-      release = JSON.parse(result.stdout);
-    } catch {}
-  }
-  return releaseUpdate(release, current, distribution);
+  releases.sort((first, second) => newerThan(first.tag_name, second.tag_name) ? -1 :
+    newerThan(second.tag_name, first.tag_name) ? 1 : 0);
+  const history = releases.flatMap(release => {
+    const notes = typeof release.body === 'string' ? release.body.trim() : '';
+    return notes ? [{ version: versionParts(release.tag_name).join('.'), notes }] : [];
+  });
+  return { ...releaseUpdate(releases[0], current, distribution), history };
 }
 
-module.exports = { findRelease, newerThan, releaseUpdate, releasesUrl };
+async function launchUpdate({ asset, downloadUrl }, executable, installed) {
+  if (!/^sha256:[a-f0-9]{64}$/u.test(asset.digest || '')) throw new Error('Missing update checksum');
+  const folder = await mkdtemp(path.join(tmpdir(), 'fdzl-update-'));
+  const destination = path.join(folder, asset.name);
+  try {
+    const response = await fetch(downloadUrl, { signal: AbortSignal.timeout(600_000) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('GitHub download failed (' + response.status + ')');
+    }
+    await pipeline(response.body, createWriteStream(destination, { flags: 'wx' }));
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(destination)) hash.update(chunk);
+    if ('sha256:' + hash.digest('hex') !== asset.digest) throw new Error('Update checksum mismatch');
+
+    const script = await readFile(path.join(__dirname, 'apply-update.ps1'), 'utf8');
+    await writeFile(path.join(folder, 'apply-update.ps1'), script, { flag: 'wx' });
+    const command = "& ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path (Get-Location) 'apply-update.ps1'))))";
+    const encoded = Buffer.from(command, 'utf16le').toString('base64');
+    const powershell = '""%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" ' +
+      '-NoProfile -NonInteractive -EncodedCommand ' + encoded + '"';
+    // Windows PowerShell needs a console to run after FDZL exits.
+    const cmd = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+    const updater = spawn(cmd, ['/d', '/s', '/c', powershell], {
+      cwd: folder, detached: true, windowsHide: true, windowsVerbatimArguments: true, stdio: 'ignore',
+      env: { ...process.env, FDZL_UPDATE_PID: String(process.pid), FDZL_UPDATE_FILE: destination,
+        FDZL_UPDATE_EXE: executable, FDZL_UPDATE_INSTALLED: installed ? '1' : '' },
+    });
+    await once(updater, 'spawn');
+    updater.unref();
+  } catch (error) {
+    await rm(folder, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+module.exports = { findRelease, launchUpdate, newerThan, releaseUpdate, releasesUrl };

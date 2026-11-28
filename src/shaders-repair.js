@@ -12,9 +12,9 @@ async function directoryEntry(target) {
   });
 }
 
-async function restoreShaders(directory, archive, signal = { throwIfAborted() {} }) {
+async function restoreShaders(directory, archive, signal) {
   const zip = await readFile(archive);
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   const target = path.join(directory, 'reshade-shaders', 'Shaders');
   await mkdir(path.join(directory, 'reshade-shaders'), { recursive: true });
   const temporary = await mkdtemp(path.join(directory, 'reshade-shaders', '.fdzl-shaders-'));
@@ -30,10 +30,10 @@ async function restoreShaders(directory, archive, signal = { throwIfAborted() {}
     if (current && (!current.isDirectory() || current.isSymbolicLink())) {
       throw new Error('Папка Shaders не является обычной папкой.');
     }
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     if (current) await rename(target, previous);
     try {
-      signal.throwIfAborted();
+      signal?.throwIfAborted();
       await rename(extracted, target);
     } catch (error) {
       if (current) {

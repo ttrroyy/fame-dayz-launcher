@@ -3,14 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'">
   <title>FDZL</title>
   <link rel="icon" href="fdzl.png">
   <link rel="stylesheet" href="style.css">
   <script src="i18n.js" defer></script>
   <script src="data/emoji-shortcodes.js" defer></script>
+  <script src="crosshair-images.js" defer></script>
   <script src="crosshair.js" defer></script>
   <script src="renderer.js" defer></script>
+  <script src="crosshair-editor.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
@@ -140,17 +142,29 @@
             <option value="dot" data-text="crosshairDot"></option>
             <option value="circle" data-text="crosshairCircle"></option>
             <option value="dayz" data-text="crosshairDayz"></option>
+            <option value="chevron-big" data-text="crosshairChevronBig"></option>
+            <option value="chevron-medium" data-text="crosshairChevronMedium"></option>
+            <option value="chevron-small" data-text="crosshairChevronSmall"></option>
+            <option value="workshop-cross" data-text="crosshairWorkshopCross"></option>
+            <option value="tiny-cross" data-text="crosshairTiny"></option>
+            <option value="tiny-cross-1" data-text="crosshairTinyThin"></option>
           </select></label>
+          <p id="crosshair-overlay-only" class="muted" data-text="crosshairOverlayOnly" hidden></p>
           <label><span data-text="crosshairShape"></span><select data-crosshair="shape">
             <option value="cross" data-text="crosshairClassic"></option>
             <option value="dot" data-text="crosshairDot"></option>
             <option value="circle" data-text="crosshairCircle"></option>
+            <option value="chevron" data-text="crosshairChevron"></option>
           </select></label>
-          <label class="crosshair-range"><span id="crosshair-size-label" data-text="size"></span><input data-crosshair="size" type="range" min=".25" max="44" step="0.25"><span data-crosshair-value="size" aria-hidden="true"></span></label>
+          <button type="button" id="crosshair-edit-shape" data-text="pixelEditor"></button>
+          <label class="crosshair-range" data-crosshair-geometry><span id="crosshair-size-label" data-text="size"></span><input data-crosshair="size" type="range" min=".25" max="44" step="0.25"><span data-crosshair-value="size" aria-hidden="true"></span></label>
+          <label class="crosshair-range" data-crosshair-chevron><span data-text="crosshairHeight"></span><input data-crosshair="chevronHeight" type="range" min=".25" max="30" step=".25"><span data-crosshair-value="chevronHeight" aria-hidden="true"></span></label>
           <label class="crosshair-range" data-crosshair-stroke><span data-text="crosshairThickness"></span><input data-crosshair="thickness" type="range" min=".25" max="6" step="0.25"><span data-crosshair-value="thickness" aria-hidden="true"></span></label>
-          <fieldset class="crosshair-group" data-crosshair-cross><legend data-text="crosshairArms"></legend>
+          <label class="crosshair-range" data-crosshair-cross><span data-text="crosshairGap"></span><input data-crosshair="gap" type="range" min="0" max="14" step="0.25"><span data-crosshair-value="gap" aria-hidden="true"></span></label>
+          <details class="crosshair-more" data-crosshair-cross>
+          <summary data-text="crosshairAdvanced"></summary>
+          <div class="crosshair-group">
           <label class="option-check"><input data-crosshair="linkAxes" type="checkbox"><span data-text="crosshairLinkAxes"></span></label>
-          <label class="crosshair-range"><span data-text="crosshairGap"></span><input data-crosshair="gap" type="range" min="0" max="14" step="0.25"><span data-crosshair-value="gap" aria-hidden="true"></span></label>
           <label class="crosshair-range" data-crosshair-unlinked><span data-text="crosshairHorizontalSize"></span><input data-crosshair="horizontalSize" type="range" min=".25" max="44" step="0.25"><span data-crosshair-value="horizontalSize" aria-hidden="true"></span></label>
           <label class="crosshair-range" data-crosshair-unlinked><span data-text="crosshairHorizontalGap"></span><input data-crosshair="horizontalGap" type="range" min="0" max="24" step="0.25"><span data-crosshair-value="horizontalGap" aria-hidden="true"></span></label>
           <label class="crosshair-range"><span data-text="crosshairRotation"></span><input data-crosshair="rotation" type="range" min="-180" max="180" step="1"><span data-crosshair-value="rotation" aria-hidden="true"></span></label>
@@ -162,10 +176,10 @@
           <label><input data-crosshair="armLeft" type="checkbox"><span data-text="crosshairLeft"></span></label>
           <label><input data-crosshair="armRight" type="checkbox"><span data-text="crosshairRight"></span></label>
           </div>
-          </fieldset>
+          </div></details>
           <label class="crosshair-range"><span data-text="crosshairOpacity"></span><input data-crosshair="opacity" type="range" min="10" max="100" step="1"><span data-crosshair-value="opacity" aria-hidden="true"></span></label>
-          <label><span data-text="crosshairColor"></span><input data-crosshair="color" type="color"></label>
-          <fieldset class="crosshair-group"><legend data-text="crosshairOutline"></legend>
+          <label data-crosshair-geometry><span data-text="crosshairColor"></span><input data-crosshair="color" type="color"></label>
+          <fieldset class="crosshair-group" data-crosshair-geometry><legend data-text="crosshairOutline"></legend>
           <label class="option-check"><input data-crosshair="outline" type="checkbox"><span data-text="crosshairOutlineEnabled"></span></label>
           <label class="crosshair-range" data-crosshair-outline><span data-text="crosshairOutlineWidth"></span><input data-crosshair="outlineWidth" type="range" min=".25" max="4" step="0.25"><span data-crosshair-value="outlineWidth" aria-hidden="true"></span></label>
           <label data-crosshair-outline><span data-text="crosshairOutlineColor"></span><input data-crosshair="outlineColor" type="color"></label>
@@ -201,6 +215,49 @@
     <button type="button" id="direct-open" data-text="directConnect"></button>
     <button type="button" id="launch-picked" class="primary" data-text="launchPicked"></button>
   </footer>
+  <dialog id="pixel-editor" aria-labelledby="pixel-editor-title">
+    <div class="dialog-head"><h2 id="pixel-editor-title" data-text="pixelEditor"></h2><button type="button" data-close="pixel-editor" data-text="cancel"></button></div>
+    <div class="pixel-tools" role="group" aria-labelledby="pixel-editor-title">
+      <button type="button" class="pixel-layer-icon" data-pixel-tool="brush" data-title="pixelBrush">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 9 5.5-6a1.4 1.4 0 0 1 2 2L8 11m-2-2c-2 0-2.5 1.4-2.5 2.5 0 1-.6 1.6-1 2H5a2.8 2.8 0 0 0 3-2.5Z"/></svg>
+      </button>
+      <button type="button" class="pixel-layer-icon" data-pixel-tool="line" data-title="pixelLine">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 12 8-8"/><circle cx="3.5" cy="12.5" r=".8"/><circle cx="12.5" cy="3.5" r=".8"/></svg>
+      </button>
+      <button type="button" class="pixel-layer-icon" data-pixel-tool="fill" data-title="pixelFill">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 2 6 6M2 8l5-5 5 5-5 5Zm0 0h10m1 1c.5.8 1.5 1.8 1.5 2.7a1.5 1.5 0 0 1-3 0c0-.9 1-1.9 1.5-2.7Z"/></svg>
+      </button>
+      <button type="button" class="pixel-layer-icon" data-pixel-tool="eraser" data-title="pixelEraser">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 13 2 9.5 9.5 2 14 6.5 7.5 13Zm-.7-6.3 4.5 4.5M5.5 13H14"/></svg>
+      </button>
+      <label class="pixel-color"><span data-text="crosshairColor"></span><input type="color" id="pixel-color" value="#ffffff"></label>
+      <label id="pixel-size"><span id="pixel-size-label" data-text="pixelBrushSize"></span><input type="number" id="pixel-width" min="1" max="16" value="1" step="1"></label>
+      <div class="pixel-history">
+        <button type="button" id="pixel-undo" class="pixel-layer-icon" data-title="pixelUndo">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 2.5 6.5 6 10M3 6.5h6a4 4 0 0 1 4 4V13"/></svg>
+        </button>
+        <button type="button" id="pixel-redo" class="pixel-layer-icon" data-title="pixelRedo">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3 3.5 3.5L10 10m3-3.5H7a4 4 0 0 0-4 4V13"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="pixel-workbench">
+      <div class="pixel-artboard"><canvas id="pixel-canvas" width="64" height="64" aria-labelledby="pixel-editor-title"></canvas></div>
+      <aside class="pixel-sidebar" aria-labelledby="pixel-layers-title">
+        <div class="pixel-layer-header">
+          <h3 id="pixel-layers-title" data-text="pixelLayers"></h3>
+          <button type="button" id="pixel-add" class="pixel-layer-icon" data-title="pixelAddLayer">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+          </button>
+          <button type="button" id="pixel-delete" class="pixel-layer-icon" data-title="pixelDeleteLayer">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9M6.5 7v4m3-4v4"/></svg>
+          </button>
+        </div>
+        <div id="pixel-layers"></div>
+      </aside>
+    </div>
+    <div class="pixel-actions"><button type="button" id="pixel-clear" data-text="pixelClear"></button><button type="button" id="pixel-apply" class="primary" data-text="pixelApply"></button></div>
+  </dialog>
   <dialog id="server-dialog" class="drawer" aria-labelledby="server-name">
     <div class="dialog-head"><button type="button" data-close="server-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 data-text="server"></h2></div>
     <section id="selection">
@@ -234,10 +291,7 @@
       <button type="button" id="open-releases" data-text="releasePage"></button>
     </div>
     <p id="update-status" role="status"></p>
-    <section id="release-notes" hidden>
-      <h3 id="release-version"></h3>
-      <p id="release-body"></p>
-    </section>
+    <div id="release-history"></div>
   </dialog>
   <dialog id="direct-dialog" aria-labelledby="direct-title">
     <form id="direct-form">

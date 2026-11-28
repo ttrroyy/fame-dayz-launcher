@@ -1,5 +1,6 @@
-const { mkdir, readFile, rm } = require('node:fs/promises');
+const { lstat, mkdir, readFile, rm } = require('node:fs/promises');
 const path = require('node:path');
+const { rasterSpans } = require('./crosshair');
 const { replaceCrosshairFile } = require('./crosshair-session');
 
 function hexToRgb(hex) {
@@ -9,9 +10,17 @@ function hexToRgb(hex) {
 }
 
 function generateShader(design, enabled = true) {
-  const { shape, size, gap, thickness, stretch, color, opacity, outline } = design;
+  const { shape, size, gap, horizontalGap = gap, thickness, stretch = 100, color, opacity, outline,
+    outlineWidth = 1, outlineColor = '#080808', chevronHeight = 4, imagePreset } = design;
   const [r, g, b] = hexToRgb(color);
-  const shapeNum = shape === 'cross' ? 0 : shape === 'dot' ? 1 : 2;
+  const outlineRgb = hexToRgb(outlineColor).map(value => value.toFixed(4)).join(', ');
+  const shapeNum = imagePreset || design.layers ? 4 : shape === 'chevron' ? 3 : shape === 'cross' ? 0 : shape === 'dot' ? 1 : 2;
+  const rows = Map.groupBy(rasterSpans(design), ([, y]) => y);
+  const pixelMask = [...rows].map(([y, spans]) => `if (pixel.y == ${y}) {\n` +
+    spans.map(([x, , width, ink]) => {
+      const rgba = ink.match(/../g).map(channel => (parseInt(channel, 16) / 255).toFixed(5));
+      return `      if (pixel.x >= ${x} && pixel.x < ${x + width}) { col = float3(${rgba.slice(0, 3).join(', ')}); fillCoverage = ${rgba[3]}; }`;
+    }).join('\n') + '\n    }').join(' else ');
 
   return `/**
  * FDZL Crosshair - ReShade Shader
@@ -26,6 +35,7 @@ namespace ReShade {
 #define XHAIR_SHAPE ${shapeNum}
 #define XHAIR_SIZE ${size}
 #define XHAIR_GAP ${gap}
+#define XHAIR_GAP_X ${horizontalGap}
 #define XHAIR_THICKNESS ${thickness}
 #define XHAIR_STRETCH ${stretch}
 #define XHAIR_R ${r.toFixed(4)}
@@ -33,54 +43,71 @@ namespace ReShade {
 #define XHAIR_B ${b.toFixed(4)}
 #define XHAIR_OPACITY ${(enabled ? opacity / 100 : 0).toFixed(4)}
 #define XHAIR_OUTLINE ${outline ? 1 : 0}
+#define XHAIR_OUTLINE_WIDTH ${outlineWidth}
+#define XHAIR_CHEVRON_HEIGHT ${chevronHeight}
 
-#define XHAIR_LEN_X (XHAIR_SIZE * XHAIR_STRETCH / 100.0 + XHAIR_GAP)
+#define XHAIR_LEN_X (XHAIR_SIZE * XHAIR_STRETCH / 100.0 + XHAIR_GAP_X)
 #define XHAIR_LEN_Y (XHAIR_SIZE + XHAIR_GAP)
+
+float intervalCoverage(float center, float start, float end) {
+  return saturate(min(center + 0.5, end) - max(center - 0.5, start));
+}
+
+float crossCoverage(float2 offset, float halfWidth, float expansion) {
+  float horizontal = intervalCoverage(offset.x, XHAIR_GAP_X - expansion, XHAIR_LEN_X + expansion)
+    + intervalCoverage(offset.x, -XHAIR_LEN_X - expansion, -XHAIR_GAP_X + expansion);
+  float vertical = intervalCoverage(offset.y, XHAIR_GAP - expansion, XHAIR_LEN_Y + expansion)
+    + intervalCoverage(offset.y, -XHAIR_LEN_Y - expansion, -XHAIR_GAP + expansion);
+  return max(saturate(horizontal) * intervalCoverage(offset.y, -halfWidth, halfWidth),
+    saturate(vertical) * intervalCoverage(offset.x, -halfWidth, halfWidth));
+}
 
 float4 PS_Crosshair(float4 pos : SV_Position, float2 uv : TEXCOORD) : SV_Target {
   float4 bg = tex2D(ReShade::BackBuffer, uv);
   float2 center = float2(BUFFER_WIDTH * 0.5, BUFFER_HEIGHT * 0.5);
   float2 dist = pos.xy - center;
-  float absX = abs(dist.x);
-  float absY = abs(dist.y);
-
-  float alpha = 0.0;
+  float fillCoverage = 0.0;
+  float outlineCoverage = 0.0;
   float3 col = float3(XHAIR_R, XHAIR_G, XHAIR_B);
   float thick = XHAIR_THICKNESS * 0.5;
-  float lenX = XHAIR_LEN_X;
-  float lenY = XHAIR_LEN_Y;
 
   if (XHAIR_SHAPE == 0) {
-    bool hLine = (absX >= XHAIR_GAP) && (absX < lenX) && (absY < thick);
-    bool vLine = (absY >= XHAIR_GAP) && (absY < lenY) && (absX < thick);
-    if (hLine || vLine) alpha = XHAIR_OPACITY;
+    if (XHAIR_THICKNESS <= 1.0) dist = pos.xy - (floor(center) + 0.5);
+    float halfWidth = max(thick, 0.5);
+    fillCoverage = crossCoverage(dist, halfWidth, 0.0);
 #if XHAIR_OUTLINE
-    else {
-      float oThick = thick + 1.0;
-      bool hOut = (absX >= XHAIR_GAP - 1.0) && (absX < lenX + 1.0) && (absY < oThick) && (absY >= thick);
-      bool vOut = (absY >= XHAIR_GAP - 1.0) && (absY < lenY + 1.0) && (absX < oThick) && (absX >= thick);
-      if (hOut || vOut) { alpha = XHAIR_OPACITY * 0.5; col = float3(0.03, 0.03, 0.03); }
-    }
+    outlineCoverage = crossCoverage(dist, halfWidth + XHAIR_OUTLINE_WIDTH, 0.0);
 #endif
   } else if (XHAIR_SHAPE == 1) {
-    float radius = XHAIR_SIZE * 0.5;
-    float d = length(dist);
-    if (d <= radius) alpha = XHAIR_OPACITY;
+    float edge = XHAIR_SIZE * 0.5 - length(dist);
+    fillCoverage = saturate(edge + 0.5);
 #if XHAIR_OUTLINE
-    else if (d <= radius + 1.5) { alpha = XHAIR_OPACITY * 0.5; col = float3(0.03, 0.03, 0.03); }
+    outlineCoverage = saturate(edge + XHAIR_OUTLINE_WIDTH + 0.5);
+#endif
+  } else if (XHAIR_SHAPE == 2) {
+    float distance = abs(length(dist) - XHAIR_SIZE);
+    fillCoverage = intervalCoverage(distance, -thick, thick);
+#if XHAIR_OUTLINE
+    outlineCoverage = intervalCoverage(distance, -thick - XHAIR_OUTLINE_WIDTH, thick + XHAIR_OUTLINE_WIDTH);
+#endif
+  } else if (XHAIR_SHAPE == 3) {
+    float2 p = float2(abs(dist.x), dist.y);
+    float2 tipToEnd = float2(XHAIR_SIZE * 0.5, XHAIR_CHEVRON_HEIGHT);
+    float along = dot(p, tipToEnd) / dot(tipToEnd, tipToEnd);
+    float edge = thick - length(p - saturate(along) * tipToEnd);
+    fillCoverage = saturate(edge + 0.5);
+#if XHAIR_OUTLINE
+    outlineCoverage = saturate(edge + XHAIR_OUTLINE_WIDTH + 0.5);
 #endif
   } else {
-    float radius = XHAIR_SIZE;
-    float d = length(dist);
-    float inner = radius - thick;
-    float outer = radius + thick;
-    if (d >= inner && d <= outer) alpha = XHAIR_OPACITY;
-#if XHAIR_OUTLINE
-    else if (d >= inner - 1.5 && d <= outer + 1.5) { alpha = XHAIR_OPACITY * 0.5; col = float3(0.03, 0.03, 0.03); }
-#endif
+    int2 pixel = int2(floor(pos.xy) - floor(center));
+    ${pixelMask}
   }
 
-  return lerp(bg, float4(col, 1.0), alpha);
+  float border = max(0.0, outlineCoverage - fillCoverage);
+  float3 rgb = bg.rgb + XHAIR_OPACITY * (fillCoverage * (col - bg.rgb)
+    + border * (float3(${outlineRgb}) - bg.rgb));
+  return float4(rgb, bg.a);
 }
 
 void VS_Crosshair(in uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD) {
@@ -89,7 +116,7 @@ void VS_Crosshair(in uint id : SV_VertexID, out float4 pos : SV_Position, out fl
   pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 }
 
-technique fdzlCrosshair {
+technique fdzlCrosshair < enabled = true; nosave = true; > {
   pass HudPass {
     VertexShader = VS_Crosshair;
     PixelShader = PS_Crosshair;
@@ -98,16 +125,31 @@ technique fdzlCrosshair {
 `;
 }
 
-async function writeReshadeCrosshair(directory, design, enabled = true) {
-  if (!directory) return;
-  const reshadeDir = path.join(directory, 'reshade-shaders');
-  await mkdir(reshadeDir, { recursive: true });
-  const target = path.join(reshadeDir, 'fdzl_xhair.fx');
-  const original = await readFile(target, 'utf8').catch(error => {
+function reshadeCrosshairPath(directory) {
+  return path.join(directory, 'reshade-shaders', 'Shaders', 'fdzl_xhair.fx');
+}
+
+async function readCrosshairShader(target) {
+  const entry = await lstat(target).catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });
+  if (!entry) return;
+  if (!entry.isFile()) throw new Error('Файл эффекта прицела FDZL не является обычным файлом.');
+  return readFile(target, 'utf8');
+}
+
+async function removeOwnedShader(target) {
+  if (isCrosshairShader(await readCrosshairShader(target) ?? '')) await rm(target, { force: true });
+}
+
+async function writeReshadeCrosshair(directory, design, enabled = true) {
+  if (!directory) return;
+  const target = reshadeCrosshairPath(directory);
+  await mkdir(path.dirname(target), { recursive: true });
+  const original = await readCrosshairShader(target);
   if (original !== undefined && !isCrosshairShader(original)) throw new Error('Не удалось распознать эффект прицела FDZL.');
   await replaceCrosshairFile(target, generateShader(design, enabled));
+  await removeOwnedShader(path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx'));
 }
 
 function isCrosshairShader(source) {
@@ -115,9 +157,8 @@ function isCrosshairShader(source) {
 }
 
 async function updateReshadeCrosshair(directory, design, enabled) {
-  const target = path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx');
-  const original = await readFile(target, 'utf8');
-  if (!isCrosshairShader(original)) {
+  const target = reshadeCrosshairPath(directory);
+  if (!isCrosshairShader(await readCrosshairShader(target) ?? '')) {
     throw new Error('Не удалось распознать эффект прицела FDZL.');
   }
   await replaceCrosshairFile(target, generateShader(design, enabled));
@@ -125,9 +166,8 @@ async function updateReshadeCrosshair(directory, design, enabled) {
 
 async function removeReshadeCrosshair(directory) {
   if (!directory) return;
-  const target = path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx');
-  const original = await readFile(target, 'utf8').catch(() => '');
-  if (isCrosshairShader(original)) await rm(target, { force: true }).catch(() => {});
+  await removeOwnedShader(reshadeCrosshairPath(directory));
+  await removeOwnedShader(path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx'));
 }
 
-module.exports = { generateShader, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair };
+module.exports = { generateShader, reshadeCrosshairPath, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair };

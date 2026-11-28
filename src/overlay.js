@@ -1,3 +1,3 @@
-let design;
-try { design = JSON.parse(new URLSearchParams(location.search).get('design')); } catch {}
-document.body.innerHTML = FDZLCrosshair.svg(design);
+window.fdzlOverlay.onDesign(design => {
+  document.body.innerHTML = design?.mode === 'overlay' ? FDZLCrosshair.svg(design) : '';
+});

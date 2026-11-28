@@ -1133,24 +1133,56 @@ async function openSettings() {
 }
 
 const crosshairFields = [...document.querySelectorAll('[data-crosshair]')];
-const reshadeMode = $('crosshair-mode').querySelector('[value="reshade"]');
-const d3dMode = $('crosshair-mode').querySelector('[value="dll"]');
+const crosshairMode = $('crosshair-mode');
+const crosshairPreset = $('crosshair-preset');
+const crosshairShape = document.querySelector('[data-crosshair="shape"]');
+const crosshairPresetOrder = [
+  'dot-2x2', 'dot-4x4', 'dot',
+  'tiny-thin-circle', 'tiny-thick-circle', 'circle', 'circle-dot', 'circle-cross', '2-sectors-dot',
+  'tiny-cross-1', 'tiny-cross', 'classic', 'cross-dot-small', 'cross-dot',
+  'cross-diag-dot', 'cross-x-dot', 'dayz', 'workshop-cross',
+  'chevron-small', 'chevron-medium', 'chevron-big',
+  't-shape-dot', 't-shape-chevron', 'arrow-dot', 'square-cross-dot',
+];
+const presetOptions = new Map(Array.from(crosshairPreset.options, option => [option.value, option]));
+for (const name of new Set([...crosshairPresetOrder, ...Object.keys(FDZLCrosshair.presets)])) {
+  const preset = FDZLCrosshair.presets[name];
+  let option = presetOptions.get(name);
+  if (!option) {
+    option = new Option('', name);
+    option.dataset.text = 'pixelPreset_' + name;
+  }
+  const title = document.createElement('span');
+  title.dataset.text = option.dataset.text;
+  delete option.dataset.text;
+  const thumbnail = document.createElement('span');
+  thumbnail.className = 'crosshair-thumbnail';
+  thumbnail.setAttribute('aria-hidden', 'true');
+  thumbnail.innerHTML = FDZLCrosshair.svg(preset);
+  const spans = FDZLCrosshair.pixelSpans(preset.imagePreset);
+  const radius = Math.max(12, ...spans.map(([x, y, width]) => Math.max(-x, x + width, -y, y + 1)));
+  thumbnail.firstElementChild.setAttribute('viewBox', [ -radius, -radius, radius * 2, radius * 2 ].join(' '));
+  option.replaceChildren(title, thumbnail);
+  crosshairPreset.append(option);
+}
 let savedCrosshair;
 let savingCrosshair = false;
 let checkingCrosshairMode = false;
 let crosshairModeLocked = true;
 const crosshairValues = [...document.querySelectorAll('[data-crosshair-value]')];
 const crosshairGroups = [...document.querySelectorAll(
-  '[data-crosshair-cross], [data-crosshair-stroke], [data-crosshair-unlinked], [data-crosshair-outline]')];
+  '[data-crosshair-cross], [data-crosshair-stroke], [data-crosshair-unlinked], [data-crosshair-outline], [data-crosshair-geometry], [data-crosshair-chevron]')];
 function paintCrosshair() {
   $('crosshair-preview').innerHTML = FDZLCrosshair.svg(crosshairDesign);
-  const { shape, outline, linkAxes } = crosshairDesign;
-  label('crosshair-size-label', tr(shape !== 'cross' ? 'crosshairDiameter' :
+  const { shape, outline, linkAxes, imagePreset, layers } = crosshairDesign;
+  label('crosshair-size-label', tr(shape === 'chevron' ? 'crosshairWidth' : shape !== 'cross' ? 'crosshairDiameter' :
     linkAxes ? 'crosshairArmLength' : 'crosshairVerticalSize'));
+  $('crosshair-edit-shape').disabled = crosshairDesign.mode === 'dll';
   for (const group of crosshairGroups) {
-    group.hidden = group.hasAttribute('data-crosshair-cross') && shape !== 'cross' ||
+    group.hidden = Boolean(imagePreset || layers) || group.hasAttribute('data-crosshair-cross') && shape !== 'cross' ||
       group.hasAttribute('data-crosshair-stroke') && shape === 'dot' ||
       group.hasAttribute('data-crosshair-unlinked') && linkAxes ||
+      group.hasAttribute('data-crosshair-chevron') && shape !== 'chevron' ||
       group.hasAttribute('data-crosshair-outline') && !outline;
   }
   for (const value of crosshairValues) {
@@ -1164,8 +1196,9 @@ function showCrosshairDesign(value) {
     if (field.type === 'checkbox') field.checked = part;
     else field.value = part;
   }
-  $('crosshair-mode').value = crosshairDesign.mode;
-  $('crosshair-preset').value = Object.keys(FDZLCrosshair.presets).find(key =>
+  crosshairMode.value = crosshairDesign.mode;
+  updateCrosshairModeOptions();
+  crosshairPreset.value = Object.keys(FDZLCrosshair.presets).find(key =>
     JSON.stringify(FDZLCrosshair.normalize({ ...FDZLCrosshair.presets[key], mode: crosshairDesign.mode })) ===
       JSON.stringify(crosshairDesign)) || '';
   paintCrosshair();
@@ -1173,9 +1206,25 @@ function showCrosshairDesign(value) {
     JSON.stringify(crosshairDesign) === JSON.stringify(savedCrosshair);
 }
 
+function updateCrosshairModeOptions() {
+  const selectedMode = savedCrosshair?.mode ?? crosshairDesign.mode;
+  const requiresOverlayOrReshade = FDZLCrosshair.requiresOverlayOrReshade(crosshairDesign);
+  for (const option of crosshairMode.options) {
+    const mode = option.value;
+    option.disabled = crosshairModeLocked ? mode !== selectedMode :
+      mode === 'reshade' && !options.reshadeFix ||
+      mode === 'dll' && (requiresOverlayOrReshade || Boolean(options.reshadeFix));
+  }
+  const d3dMode = crosshairDesign.mode === 'dll';
+  for (const option of crosshairPreset.options) {
+    const preset = FDZLCrosshair.presets[option.value];
+    option.disabled = Boolean(d3dMode && preset && FDZLCrosshair.requiresOverlayOrReshade(preset));
+  }
+  crosshairShape.querySelector('[value="chevron"]').disabled = d3dMode;
+  show('crosshair-overlay-only', d3dMode);
+}
+
 function syncCrosshairMode() {
-  reshadeMode.disabled = !options.reshadeFix;
-  d3dMode.disabled = Boolean(options.reshadeFix);
   if (savedCrosshair) savedCrosshair = FDZLCrosshair.availableDesign(savedCrosshair, options.reshadeFix);
   showCrosshairDesign(FDZLCrosshair.availableDesign(crosshairDesign, options.reshadeFix));
 }
@@ -1185,20 +1234,26 @@ async function updateCrosshairModeLock() {
   try { crosshairModeLocked = await api.crosshairModeLocked(); }
   catch { crosshairModeLocked = true; }
   finally { checkingCrosshairMode = false; }
-  $('crosshair-mode').disabled = crosshairModeLocked;
+  crosshairMode.disabled = false;
   show('crosshair-mode-lock', crosshairModeLocked);
   if (crosshairModeLocked && savedCrosshair && crosshairDesign.mode !== savedCrosshair.mode) {
     showCrosshairDesign({ ...crosshairDesign, mode: savedCrosshair.mode });
-  }
+  } else updateCrosshairModeOptions();
 }
 for (const field of crosshairFields) field.addEventListener('input', () => {
   const value = field.type === 'checkbox' ? field.checked : field.type === 'range' ? field.valueAsNumber : field.value;
-  showCrosshairDesign({ ...crosshairDesign, [field.dataset.crosshair]: value });
+  const key = field.dataset.crosshair;
+  const next = { ...crosshairDesign, [key]: value };
+  if (key === 'shape') {
+    next.imagePreset = null;
+    delete next.layers;
+  }
+  showCrosshairDesign(next);
 });
-$('crosshair-preset').onchange = event => {
+crosshairPreset.onchange = event => {
   if (event.target.value) showCrosshairDesign({ ...FDZLCrosshair.presets[event.target.value], mode: crosshairDesign.mode });
 };
-$('crosshair-mode').onchange = event => {
+crosshairMode.onchange = event => {
   if (crosshairModeLocked) return showCrosshairDesign(crosshairDesign);
   showCrosshairDesign(FDZLCrosshair.availableDesign({ ...crosshairDesign, mode: event.target.value }, options.reshadeFix));
 };
@@ -1235,9 +1290,17 @@ setInterval(() => {
 }, 1000);
 
 function renderUpdates() {
-  show('release-notes', Boolean(updateResult?.notes));
-  label('release-version', 'FDZL ' + (updateResult?.latest || ''));
-  label('release-body', updateResult?.notes || '');
+  const history = $('release-history');
+  history.replaceChildren(...(updateResult?.history || []).map(entry => {
+    const article = document.createElement('article');
+    const title = document.createElement('h3');
+    title.textContent = 'FDZL ' + entry.version;
+    const notes = document.createElement('p');
+    notes.className = 'release-notes';
+    notes.textContent = entry.notes;
+    article.append(title, notes);
+    return article;
+  }));
   label('update-status', checkingUpdates ? tr('updatesWorking') : !updateResult ? '' : !updateResult.latest ?
     tr('updateUnavailable') : updateResult.available ? tr('updateAvailable', updateResult.latest) :
       tr('latestVersion', updateResult.current));
@@ -1331,12 +1394,21 @@ $('mod-reset').onclick = () => {
   $('mod-search').oninput();
 };
 $('settings').onclick = openSettings;
-$('updates').onclick = () => {
-  $('updates-dialog').showModal();
-  $('check-updates').click();
-};
+$('updates').onclick = () => $('updates-dialog').showModal();
 $('open-releases').onclick = () => api.openReleases().catch(error => label('update-status', readable(error)));
-$('download-update').onclick = () => api.downloadUpdate().catch(error => label('update-status', readable(error)));
+$('download-update').onclick = async event => {
+  const control = event.currentTarget;
+  const check = $('check-updates');
+  control.disabled = true;
+  check.disabled = true;
+  label('update-status', tr('updateInstalling'));
+  try { await api.downloadUpdate(); }
+  catch (error) { label('update-status', readable(error)); }
+  finally {
+    control.disabled = false;
+    check.disabled = false;
+  }
+};
 $('check-updates').onclick = async event => {
   const control = event.currentTarget;
   control.disabled = true;

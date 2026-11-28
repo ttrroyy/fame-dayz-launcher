@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, shell, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray } = require('electron');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -6,6 +6,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const { spawn } = require('node:child_process');
+const { readFileSync } = require('node:fs');
 const { mkdir, readdir, readFile, rename, writeFile, stat } = require('node:fs/promises');
 const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
@@ -14,13 +15,13 @@ const desktop = require('./desktop');
 const { prepareGameVideo } = require('./dayz-video');
 const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair,
   legacyGeometry, availableDesign } = require('./crosshair');
-const { crosshairSession, changeCrosshairSession } = require('./crosshair-session');
+const { crosshairSession, changeCrosshairSession, overlayDesign } = require('./crosshair-session');
 const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
 const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
-const { writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
+const { reshadeCrosshairPath, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
 const { readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair, writeDllJson } = require('./crosshair-dll');
 const restoreShaders = require('./shaders-repair');
 const { readHotkey, writeHotkey } = require('./reshade-hotkey');
@@ -28,7 +29,7 @@ const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchPa
 const { readReference } = require('./reference');
 const country = require('./country');
 const launchElevated = require('./admin');
-const { findRelease, releasesUrl } = require('./updates');
+const { findRelease, launchUpdate, releasesUrl } = require('./updates');
 const { pingServer } = require('./ping');
 const strings = require('./i18n');
 
@@ -308,8 +309,12 @@ async function applyReshadeFix(enabled, signal) {
   if (enabled) await restoreShaders(gameDirectory, path.join(crosshairResources(), 'fix', 'Shaders.zip'), signal);
 }
 
+function shaderGeometry(design) {
+  return design.shape === 'dot' ? design : legacyGeometry(design);
+}
+
 async function writeSelectedShader(design, enabled) {
-  if (enabled && design.mode === 'reshade') await writeReshadeCrosshair(directory, legacyGeometry(design));
+  if (design.mode === 'reshade') await writeReshadeCrosshair(directory, shaderGeometry(design), enabled);
   else await removeReshadeCrosshair(directory);
 }
 
@@ -321,7 +326,7 @@ async function readGameCrosshair(previous) {
       readDll(path.join(crosshairResources(), 'fix', 'fdzl_crosshair.dll')),
     ]);
     if (bundled && loaded?.equals(bundled)) return { native: 'dll', overlay: null };
-    const shader = path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx');
+    const shader = reshadeCrosshairPath(directory);
     if (await stat(shader).then(info => info.isFile(), error => {
       if (error.code !== 'ENOENT') throw error;
       return false;
@@ -336,7 +341,7 @@ async function applyPendingCrosshairFiles() {
   if (!pendingCrosshairFiles && !pendingReshadeFix) return;
   await restoreCrosshairDll();
   if (pendingReshadeFix) {
-    await applyReshadeFix(launchOptions.reshadeFix, { throwIfAborted() {} });
+    await applyReshadeFix(launchOptions.reshadeFix);
     pendingReshadeFix = false;
   }
   await writeSelectedShader(crosshair, launchOptions.crosshairEnabled);
@@ -358,7 +363,7 @@ async function updateCrosshairSession(previous, fixChanged = false) {
         await writeDllJson(directory, legacyGeometry(crosshair), { enabled });
         notice = '';
       } else if (directory && live && !fixChanged && active.native === 'reshade' && (!enabled || desired.native === 'reshade')) {
-        await updateReshadeCrosshair(directory, legacyGeometry(crosshair), enabled);
+        await updateReshadeCrosshair(directory, shaderGeometry(crosshair), enabled);
         notice = 'crosshairReloadReshade';
       }
     } catch (error) {
@@ -456,7 +461,7 @@ async function startGame(server, modIds, password, signal) {
     await applyReshadeFix(reshadeFix, signal);
     if (reshadeFix) launchProgress('reshadeFixed');
   }
-  await writeSelectedShader(launchCrosshair, crosshairEnabled).catch(e => console.warn('FDZL xhair:', e.message));
+  await writeSelectedShader(launchCrosshair, crosshairEnabled).catch(error => launchProgress('reshadeRestoreFailed', error.message));
   const hotkey = launchOptions.reshadeHotkey;
   if (Number.isInteger(hotkey) && hotkey >= 8 && hotkey <= 254) {
     signal.throwIfAborted();
@@ -606,7 +611,7 @@ function monitorGame(windowMode, reportExit = true) {
 }
 
 function syncOverlay() {
-  const center = !window.isDestroyed() && desktop.dayzCenter();
+  const center = !window.isDestroyed() && overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair) && desktop.dayzCenter();
   if (!center) {
     if (overlay?.isVisible()) overlay.hide();
     return;
@@ -616,13 +621,16 @@ function syncOverlay() {
     overlay = new BrowserWindow({
       width: overlaySize, height: overlaySize, frame: false, transparent: true, focusable: false, show: false,
       skipTaskbar: true, resizable: false, movable: false, fullscreenable: false, hasShadow: false,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      webPreferences: { preload: path.join(__dirname, 'overlay-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     overlay.setIgnoreMouseEvents(true);
     overlay.setAlwaysOnTop(true, 'screen-saver');
     overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     overlay.webContents.on('will-navigate', event => event.preventDefault());
-    redrawOverlay();
+    const current = overlay;
+    current.loadFile(path.join(__dirname, 'overlay.html')).then(() => {
+      if (current === overlay) redrawOverlay();
+    }).catch(error => console.warn('FDZL overlay:', error.message));
   }
   const x = Math.round(point.x) - overlaySize / 2;
   const y = Math.round(point.y) - overlaySize / 2;
@@ -632,14 +640,14 @@ function syncOverlay() {
 }
 
 function redrawOverlay() {
-  const design = gameCrosshair ? gameCrosshair.overlay : crosshair;
-  overlay?.loadFile(path.join(__dirname, 'overlay.html'), { query: { design: JSON.stringify(design) } })
-    .catch(error => console.warn('FDZL overlay:', error.message));
+  const design = overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair);
+  if (!overlay || overlay.webContents.isLoading()) return;
+  overlay.webContents.send('overlay-design', design);
 }
 
 function configureOverlay() {
   clearInterval(overlayTimer);
-  if (gameCrosshair ? gameCrosshair.overlay : launchOptions.crosshairEnabled && crosshair.mode === 'overlay') {
+  if (overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair)) {
     overlayTimer = setInterval(syncOverlay, 150);
   } else {
     overlay?.destroy();
@@ -688,7 +696,7 @@ function updateTrayMenu() {
 
 function hideInTray() {
   if (!tray) {
-    tray = new Tray(path.join(__dirname, 'fdzl.ico'));
+    tray = new Tray(nativeImage.createFromBuffer(readFileSync(path.join(__dirname, 'fdzl.png'))));
     tray.setToolTip('FDZL');
     tray.on('click', showWindow);
     updateTrayMenu();
@@ -840,15 +848,27 @@ app.whenReady().then(async () => {
   const profileFolder = path.join(app.getPath('documents'), 'DayZ');
   const profileUser = userInfo().username;
   handle('profile-controls', async () => profileState(await readProfiles(profileFolder, profileUser)));
-  let updateDownloadUrl;
+  let pendingUpdate;
+  let installingUpdate = false;
   handle('check-updates', async () => {
     const installed = app.isPackaged && await stat(path.join(process.resourcesPath, 'fdzl-installed'))
       .then(info => info.isFile(), () => false);
-    const { downloadUrl, ...update } = await findRelease(app.getVersion(), installed ? 'setup' : 'portable');
-    updateDownloadUrl = downloadUrl;
-    return { ...update, downloadAvailable: Boolean(downloadUrl) };
+    const { asset, downloadUrl, ...update } = await findRelease(app.getVersion(), installed ? 'setup' : 'portable');
+    pendingUpdate = asset && { asset, downloadUrl, installed };
+    return { ...update, downloadAvailable: app.isPackaged && Boolean(asset) };
   });
-  handle('download-update', () => updateDownloadUrl ? shell.openExternal(updateDownloadUrl) : undefined);
+  handle('download-update', async () => {
+    if (!app.isPackaged || !pendingUpdate || installingUpdate) return;
+    installingUpdate = true;
+    const update = pendingUpdate;
+    try {
+      await launchUpdate(update, process.execPath, update.installed);
+      allowClose = true;
+      app.quit();
+    } finally {
+      installingUpdate = false;
+    }
+  });
   handle('open-releases', () => shell.openExternal(releasesUrl));
   handle('browse-installation', async () => {
     const result = await dialog.showOpenDialog(window, { defaultPath: directory || undefined, properties: ['openDirectory'] });

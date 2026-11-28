@@ -304,7 +304,40 @@ dialog form { display: grid; gap: 12px; }
   background: radial-gradient(ellipse at center, #424247 0, #26262a 65%, #202024 100%);
 }
 .crosshair-fields { display: grid; align-content: start; gap: 8px; }
-#crosshair-mode-lock { margin: 0; }
+.crosshair-thumbnail { margin-left: auto; flex: 0 0 30px; display: grid; place-items: center; background: var(--base); border-radius: 3px; }
+.crosshair-thumbnail svg { width: 26px; height: 24px; }
+#crosshair-preset option:disabled .crosshair-thumbnail { opacity: .45; }
+#pixel-editor { width: min(740px, calc(100% - 26px)); max-width: none; max-height: calc(100% - 24px); overflow: auto; padding: 16px; }
+#pixel-editor, #pixel-editor * { user-select: none; }
+#pixel-editor, #pixel-editor::backdrop { transition: none; animation: none; }
+#pixel-editor .dialog-head { justify-content: space-between; margin-bottom: 8px; }
+.pixel-tools, .pixel-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pixel-tools label { display: flex; align-items: center; gap: 5px; }
+.pixel-tools input[type="number"] { width: 47px; }
+.pixel-tools input[type="color"] { width: 36px; }
+.pixel-workbench { display: grid; grid-template-columns: minmax(0, 1fr) 148px; gap: 12px; margin: 10px 0; }
+.pixel-artboard { display: grid; place-items: center; padding: 6px; border: 1px solid var(--edge); border-radius: 5px; background: var(--base); }
+#pixel-canvas { width: min(100%, 40vh, 384px); height: auto; aspect-ratio: 1; display: block; image-rendering: pixelated;
+  touch-action: none; cursor: crosshair; box-shadow: 0 0 0 1px var(--edge); background-color: var(--panel);
+  background-image: linear-gradient(90deg, #96969f36 1px, transparent 1px),
+    linear-gradient(#96969f36 1px, transparent 1px), linear-gradient(90deg, transparent 50%, #d9d9e120 50%);
+  background-size: calc(100% / 64) calc(100% / 64), calc(100% / 64) calc(100% / 64), 100% 100%; }
+.pixel-sidebar, #pixel-layers { display: grid; gap: 5px; align-content: start; }
+.pixel-sidebar h3 { margin: 0; margin-right: auto; }
+.pixel-layer-header { display: flex; align-items: center; gap: 4px; margin-bottom: 3px; }
+.pixel-history { display: flex; gap: 4px; }
+.pixel-layer-icon { display: grid; place-items: center; width: 27px; min-height: 27px; padding: 0; }
+.pixel-layer-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+#pixel-layers > div { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; }
+#pixel-layers button { text-align: left; }
+#pixel-layers button[draggable="true"] { cursor: grab; }
+#pixel-layers [data-drop]::after { content: ''; position: absolute; inset-inline: 0; height: 2px; background: var(--ink); pointer-events: none; }
+#pixel-layers [data-drop="before"]::after { top: -3px; }
+#pixel-layers [data-drop="after"]::after { bottom: -3px; }
+.pixel-tools button[aria-pressed="true"], #pixel-layers button[aria-pressed="true"] { outline: 1px solid #9696a0; background: #393941; }
+.pixel-actions { justify-content: flex-end; }
+#crosshair-mode-lock, #crosshair-overlay-only { margin: 0; }
+.crosshair-more > summary { color: var(--muted); cursor: pointer; padding-block: 5px; }
 .crosshair-fields label { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(100px, 1.35fr); align-items: center; gap: 8px; }
 .crosshair-group { display: grid; gap: 8px; min-width: 0; margin: 4px 0; padding: 9px 0 0; border: 0; border-top: 1px solid var(--edge); }
 .crosshair-group legend { padding: 0 7px 0 0; color: var(--muted); }
@@ -336,8 +369,8 @@ dialog form { display: grid; gap: 12px; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 15px 0; }
 #update-status { margin-bottom: 12px; }
 #update-status:empty { display: none; }
-#release-notes { border-top: 1px solid var(--edge); padding-top: 13px; }
-#release-body { margin: 6px 0 3px; color: var(--muted); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+#release-history article { border-top: 1px solid var(--edge); padding-top: 13px; }
+#release-history .release-notes { margin: 6px 0 3px; color: var(--muted); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 #settings-form > button.primary { justify-self: end; min-width: 136px; }
 #settings-status:not(:empty) { margin-bottom: var(--settings-inset); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
