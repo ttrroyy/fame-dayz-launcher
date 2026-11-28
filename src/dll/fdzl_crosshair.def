@@ -1,0 +1,6 @@
+LIBRARY fdzl_crosshair
+EXPORTS
+    D3D11CreateDevice
+    D3D11CreateDeviceAndSwapChain
+    D3D11CreateDeviceAndSwapChain1
+    D3D11CreateDeviceAndSwapChain2

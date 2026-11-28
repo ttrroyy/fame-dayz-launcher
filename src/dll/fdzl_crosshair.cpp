@@ -2,15 +2,17 @@
 // Build: clang -shared -o fdzl_crosshair.dll fdzl_crosshair.cpp -I<include> -L<lib> -ld3d11 -ldxgi -ld3dcompiler -O2
 //
 // Loaded by the game as d3d11.dll. Forwards D3D11CreateDevice /
-// D3D11CreateDeviceAndSwapChain to the real system d3d11.dll, hooks
-// IDXGISwapChain::Present (vtable index 9) and draws the crosshair on top.
+// D3D11CreateDeviceAndSwapChain / D3D11CreateDeviceAndSwapChain1 /
+// D3D11CreateDeviceAndSwapChain2 to the real system d3d11.dll, hooks
+// IDXGISwapChain::Present (vtable index 11) and draws the crosshair on top.
 //
 // Live config: polls fdzl_crosshair.json mtime every 500 ms.
 // The launcher writes a new JSON to enable/disable or change the design.
 
 #include <windows.h>
-#include <d3d11.h>
 #include <dxgi.h>
+#include <dxgi1_4.h>
+#include <d3d11.h>
 #include <d3dcompiler.h>
 #include <stdio.h>
 #include <string.h>
@@ -334,7 +336,14 @@ static void drawCrosshair(ID3D11DeviceContext* ctx) {
     if(oVS)oVS->Release(); if(oIL)oIL->Release(); if(oVB)oVB->Release();
 }
 
-// ── Hook IDXGISwapChain::Present (vtable index 9) ──────────────────────────
+// ── Hook IDXGISwapChain::Present (vtable index 11) ─────────────────────────
+// IDXGISwapChain vtable:
+//   0  QueryInterface    1  AddRef             2  Release
+//   3  SetPrivateData    4  SetPrivateDataIF   5  GetPrivateData
+//   6  GetParent         7  GetDevice          8  GetBuffer
+//   9  SetFullscreenState 10 GetFullscreenState 11 Present
+//   12 GetDesc           13 ResizeBuffers      14 ResizeTarget
+//   15 PresentOnRelease
 typedef HRESULT (STDMETHODCALLTYPE *fnPresent)(IDXGISwapChain*,UINT,UINT);
 static fnPresent g_origPresent = nullptr;
 
@@ -353,8 +362,8 @@ static HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* sc, UINT si, UINT f
 static void hookSwapChain(IDXGISwapChain* sc) {
     if (!sc || g_origPresent) return;
     void** vt = *(void***)sc;
-    g_origPresent = (fnPresent)vt[9];
-    vt[9] = (void*)hookPresent;
+    g_origPresent = (fnPresent)vt[11];
+    vt[11] = (void*)hookPresent;
 }
 
 // ── Load real d3d11.dll by full system path ────────────────────────────────
@@ -363,8 +372,18 @@ typedef HRESULT (WINAPI *fnCreateDev)(IDXGIAdapter*,D3D_DRIVER_TYPE,HMODULE,UINT
 typedef HRESULT (WINAPI *fnCreateDevSC)(IDXGIAdapter*,D3D_DRIVER_TYPE,HMODULE,UINT,
     const D3D_FEATURE_LEVEL*,UINT,UINT,const DXGI_SWAP_CHAIN_DESC*,
     IDXGISwapChain**,ID3D11Device**,D3D_FEATURE_LEVEL*,ID3D11DeviceContext**);
+typedef HRESULT (WINAPI *fnCreateDevSC1)(IDXGIAdapter1*,D3D_DRIVER_TYPE,HMODULE,UINT,
+    const D3D_FEATURE_LEVEL*,UINT,UINT,const DXGI_SWAP_CHAIN_DESC1*,
+    const DXGI_SAMPLE_DESC*,UINT,IDXGIAdapter1**,ID3D11Device**,
+    D3D_FEATURE_LEVEL*,ID3D11DeviceContext**,IDXGISwapChain1**);
+typedef HRESULT (WINAPI *fnCreateDevSC2)(IDXGIAdapter1*,D3D_DRIVER_TYPE,HMODULE,UINT,
+    const D3D_FEATURE_LEVEL*,UINT,UINT,const DXGI_SWAP_CHAIN_DESC1*,
+    const DXGI_SAMPLE_DESC*,UINT,IDXGIAdapter1**,ID3D11Device**,
+    D3D_FEATURE_LEVEL*,ID3D11DeviceContext**,IDXGISwapChain2**);
 static fnCreateDev    g_realCreateDev = nullptr;
 static fnCreateDevSC  g_realCreateDevSC = nullptr;
+static fnCreateDevSC1 g_realCreateDevSC1 = nullptr;
+static fnCreateDevSC2 g_realCreateDevSC2 = nullptr;
 
 static void loadReal() {
     if (g_realD3D11) return;
@@ -372,8 +391,10 @@ static void loadReal() {
     char full[MAX_PATH]; snprintf(full, MAX_PATH, "%s\\d3d11.dll", sys);
     g_realD3D11 = LoadLibraryA(full);
     if (!g_realD3D11) return;
-    g_realCreateDev   = (fnCreateDev)  GetProcAddress(g_realD3D11, "D3D11CreateDevice");
-    g_realCreateDevSC = (fnCreateDevSC)GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain");
+    g_realCreateDev    = (fnCreateDev)    GetProcAddress(g_realD3D11, "D3D11CreateDevice");
+    g_realCreateDevSC  = (fnCreateDevSC)  GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain");
+    g_realCreateDevSC1 = (fnCreateDevSC1) GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain1");
+    g_realCreateDevSC2 = (fnCreateDevSC2) GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain2");
 }
 
 // ── DllMain ────────────────────────────────────────────────────────────────
@@ -411,6 +432,7 @@ HRESULT WINAPI D3D11CreateDevice(
     ID3D11DeviceContext** ppCtx)
 {
     loadReal();
+    if (!g_realCreateDev) return E_FAIL;
     HRESULT hr = g_realCreateDev(pAdapter,DriverType,SoftwareDevice,Flags,
         pLevels,LevelCount,SDKVersion,ppDevice,pLevel,ppCtx);
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
@@ -430,6 +452,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
     D3D_FEATURE_LEVEL* pLevel, ID3D11DeviceContext** ppCtx)
 {
     loadReal();
+    if (!g_realCreateDevSC) return E_FAIL;
     HRESULT hr = g_realCreateDevSC(pAdapter,DriverType,SoftwareDevice,Flags,
         pLevels,LevelCount,SDKVersion,pSCDesc,ppSC,ppDevice,pLevel,ppCtx);
     if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
@@ -437,6 +460,54 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
         g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
         if (!g_context) g_device->GetImmediateContext(&g_context);
         initGraphics(g_device);
+        if (ppSC && *ppSC) hookSwapChain(*ppSC);
+    }
+    return hr;
+}
+
+HRESULT WINAPI D3D11CreateDeviceAndSwapChain1(
+    IDXGIAdapter1* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE SoftwareDevice,
+    UINT Flags, const D3D_FEATURE_LEVEL* pLevels, UINT LevelCount,
+    UINT SDKVersion, const DXGI_SWAP_CHAIN_DESC1* pSCDesc,
+    const DXGI_SAMPLE_DESC* pSampleDesc, UINT SwapChainFlags,
+    IDXGIAdapter1** ppAdapter, ID3D11Device** ppDevice,
+    D3D_FEATURE_LEVEL* pLevel, ID3D11DeviceContext** ppCtx,
+    IDXGISwapChain1** ppSC)
+{
+    loadReal();
+    if (!g_realCreateDevSC1) return E_FAIL;
+    HRESULT hr = g_realCreateDevSC1(pAdapter,DriverType,SoftwareDevice,Flags,
+        pLevels,LevelCount,SDKVersion,pSCDesc,pSampleDesc,SwapChainFlags,
+        ppAdapter,ppDevice,pLevel,ppCtx,ppSC);
+    if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        g_device = *ppDevice;
+        g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
+        if (!g_context) g_device->GetImmediateContext(&g_context);
+        initGraphics(g_device, g_context);
+        if (ppSC && *ppSC) hookSwapChain(*ppSC);
+    }
+    return hr;
+}
+
+HRESULT WINAPI D3D11CreateDeviceAndSwapChain2(
+    IDXGIAdapter1* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE SoftwareDevice,
+    UINT Flags, const D3D_FEATURE_LEVEL* pLevels, UINT LevelCount,
+    UINT SDKVersion, const DXGI_SWAP_CHAIN_DESC1* pSCDesc,
+    const DXGI_SAMPLE_DESC* pSampleDesc, UINT SwapChainFlags,
+    IDXGIAdapter1** ppAdapter, ID3D11Device** ppDevice,
+    D3D_FEATURE_LEVEL* pLevel, ID3D11DeviceContext** ppCtx,
+    IDXGISwapChain2** ppSC)
+{
+    loadReal();
+    if (!g_realCreateDevSC2) return E_FAIL;
+    HRESULT hr = g_realCreateDevSC2(pAdapter,DriverType,SoftwareDevice,Flags,
+        pLevels,LevelCount,SDKVersion,pSCDesc,pSampleDesc,SwapChainFlags,
+        ppAdapter,ppDevice,pLevel,ppCtx,ppSC);
+    if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        g_device = *ppDevice;
+        g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
+        if (!g_context) g_device->GetImmediateContext(&g_context);
+        initGraphics(g_device, g_context);
         if (ppSC && *ppSC) hookSwapChain(*ppSC);
     }
     return hr;
