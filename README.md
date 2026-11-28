@@ -4,7 +4,7 @@
 
 <h1 align="center">FDZL</h1>
 
-<p align="center"><strong>Open-source лаунчер для DayZ</strong></p>
+<p align="center"><strong>open-source dayz launcher</strong></p>
 
 ![Главный экран FDZL со списком серверов DayZ](docs/launcher.png)
 
