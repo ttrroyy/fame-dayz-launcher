@@ -42,9 +42,9 @@ const strings = {
   'pixelPreset_tiny-thin-circle': ['Малое тонкое кольцо', 'Small thin ring', 'Мале тонке кільце'],
   'pixelPreset_t-shape-chevron': ['Т-прицел с уголком', 'T-shaped chevron', 'Т-приціл із кутиком'],
   'pixelPreset_t-shape-dot': ['Т-прицел с точкой', 'T shape and dot', 'Т-приціл із точкою'],
-  crosshairOverlayOnly: ['Пиксельный редактор, уголок и импортированные пресеты доступны в оверлее и ReShade.',
-    'The pixel editor, chevrons, and imported presets are available in Overlay and ReShade.',
-    'Піксельний редактор, кутик та імпортовані пресети доступні в оверлеї та ReShade.'],
+  crosshairWindowedTip: ['Для оверлея выберите в DayZ оконный режим или окно без рамки.',
+    'For the overlay, use windowed or borderless mode in DayZ.',
+    'Для оверлею виберіть у DayZ віконний режим або вікно без рамки.'],
   crosshairDeferred: ['Сохранено для следующего запуска DayZ.', 'Saved for the next DayZ launch.', 'Збережено для наступного запуску DayZ.'],
   crosshairReloadReshade: [
     'Нажмите Reload в меню ReShade, чтобы применить изменение в игре.',

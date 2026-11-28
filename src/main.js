@@ -621,7 +621,8 @@ function syncOverlay() {
     overlay = new BrowserWindow({
       width: overlaySize, height: overlaySize, frame: false, transparent: true, focusable: false, show: false,
       skipTaskbar: true, resizable: false, movable: false, fullscreenable: false, hasShadow: false,
-      webPreferences: { preload: path.join(__dirname, 'overlay-preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+      webPreferences: { preload: path.join(__dirname, 'overlay-preload.js'), sandbox: true, contextIsolation: true,
+        nodeIntegration: false, backgroundThrottling: false },
     });
     overlay.setIgnoreMouseEvents(true);
     overlay.setAlwaysOnTop(true, 'screen-saver');

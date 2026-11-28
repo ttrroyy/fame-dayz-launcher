@@ -1135,7 +1135,6 @@ async function openSettings() {
 const crosshairFields = [...document.querySelectorAll('[data-crosshair]')];
 const crosshairMode = $('crosshair-mode');
 const crosshairPreset = $('crosshair-preset');
-const crosshairShape = document.querySelector('[data-crosshair="shape"]');
 const crosshairPresetOrder = [
   'dot-2x2', 'dot-4x4', 'dot',
   'tiny-thin-circle', 'tiny-thick-circle', 'circle', 'circle-dot', 'circle-cross', '2-sectors-dot',
@@ -1208,20 +1207,13 @@ function showCrosshairDesign(value) {
 
 function updateCrosshairModeOptions() {
   const selectedMode = savedCrosshair?.mode ?? crosshairDesign.mode;
-  const requiresOverlayOrReshade = FDZLCrosshair.requiresOverlayOrReshade(crosshairDesign);
   for (const option of crosshairMode.options) {
     const mode = option.value;
     option.disabled = crosshairModeLocked ? mode !== selectedMode :
       mode === 'reshade' && !options.reshadeFix ||
-      mode === 'dll' && (requiresOverlayOrReshade || Boolean(options.reshadeFix));
+      mode === 'dll' && Boolean(options.reshadeFix);
   }
-  const d3dMode = crosshairDesign.mode === 'dll';
-  for (const option of crosshairPreset.options) {
-    const preset = FDZLCrosshair.presets[option.value];
-    option.disabled = Boolean(d3dMode && preset && FDZLCrosshair.requiresOverlayOrReshade(preset));
-  }
-  crosshairShape.querySelector('[value="chevron"]').disabled = d3dMode;
-  show('crosshair-overlay-only', d3dMode);
+  show('crosshair-windowed-tip', crosshairDesign.mode === 'overlay');
 }
 
 function syncCrosshairMode() {

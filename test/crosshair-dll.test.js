@@ -4,6 +4,7 @@ const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { writeDllCrosshair, removeDllCrosshair, moveReshadeDll, buildDllJson, writeDllJson, designToConfig } = require('../src/crosshair-dll');
+const { availableDesign, legacyGeometry, normalize, presets, rasterSize, rasterSpans } = require('../src/crosshair');
 
 const reshade = Buffer.from('MZ fixture ReShadeVersion\0original');
 const hook = Buffer.from('MZ fixture FDZL hook');
@@ -20,6 +21,7 @@ async function setup(t) {
     path: name => path.join(directory, name),
     put: (name, bytes) => writeFile(path.join(directory, name), bytes),
     get: name => readFile(path.join(directory, name)),
+    resources,
     install: fix => writeDllCrosshair(directory, design, resources, fix),
     restore: fix => removeDllCrosshair(directory, resources, fix),
   };
@@ -32,6 +34,36 @@ test('the fix moves the original without overwriting an occupied destination', a
   await assert.rejects(moveReshadeDll(f.path('dxgi.dll'), f.path('d3d11.dll'), reshade), { code: 'EEXIST' });
   assert.deepEqual(await f.get('dxgi.dll'), reshade);
   assert.deepEqual(await f.get('d3d11.dll'), foreign);
+});
+
+test('an incompatible bundled DLL is rejected before it is copied into DayZ', async t => {
+  const f = await setup(t);
+  await writeFile(path.join(f.resources, 'fix', 'fdzl_crosshair.dll'),
+    await readFile(path.join(__dirname, '../fix/fdzl_crosshair.dll')));
+  await assert.rejects(f.install(false), { code: 'FDZL_D3D_UNSUPPORTED' });
+  await assert.rejects(f.get('d3d11.dll'), { code: 'ENOENT' });
+});
+
+test('every preset keeps D3D mode and encodes its native geometry or RGBA pixels', () => {
+  const layered = { layers: [{ pixels: 'ff550080' + '00000000'.repeat(rasterSize ** 2 - 1) }] };
+  for (const preset of [...Object.values(presets), layered]) {
+    const design = availableDesign(normalize({ ...preset, mode: 'dll' }), false);
+    assert.equal(design.mode, 'dll');
+    const config = buildDllJson(legacyGeometry(design));
+    if (design.imagePreset || design.layers) {
+      assert.equal(config.shape, 4);
+      assert.equal(config.pixels.length, rasterSize ** 2 * 8);
+      for (const [x, y, width, ink] of rasterSpans(design)) {
+        const index = ((y + rasterSize / 2) * rasterSize + x + rasterSize / 2) * 8;
+        assert.equal(config.pixels.slice(index, index + width * 8), ink.repeat(width));
+      }
+    } else if (design.shape === 'chevron') {
+      assert.equal(config.shape, 3);
+      assert.equal(config.chevronHeight, design.chevronHeight);
+    } else {
+      assert.equal(config.shape, ['cross', 'dot', 'circle'].indexOf(design.shape));
+    }
+  }
 });
 
 test('ordinary restore preserves ReShade and hooks restore the original to the current fix setting', async t => {

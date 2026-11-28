@@ -23,17 +23,27 @@ static ID3D11VertexShader* g_vs = nullptr;
 static ID3D11PixelShader* g_ps = nullptr;
 static ID3D11Buffer* g_cb = nullptr;
 static ID3D11RasterizerState* g_rs = nullptr;
+static ID3D11BlendState* g_blend = nullptr;
+static ID3D11Texture2D* g_pixels = nullptr;
+static ID3D11ShaderResourceView* g_pixelView = nullptr;
 static bool g_ready = false;
-static bool g_enabled = true;
 static UINT g_width = 1920, g_height = 1080;
 
+constexpr UINT kRasterSize = 64;
 struct CrosshairConfig {
-    int shape;      // 0=cross 1=dot 2=circle
-    int size, gap, thickness, stretch;
+    int shape;      // Cross, dot, circle, chevron, or raster.
+    float size, gap, thickness, stretch;
     float r, g, b, opacity;
     bool outline;
+    bool enabled;
+    float chevronHeight;
+    BYTE pixels[kRasterSize * kRasterSize * 4];
 };
-static CrosshairConfig g_cfg = { 0, 10, 4, 2, 100, 0.96f, 0.96f, 0.96f, 1.0f, true };
+static const CrosshairConfig kDefaultConfig = { 0, 10, 4, 2, 100, 0.96f, 0.96f, 0.96f, 1.0f, true, true, 4, {} };
+static CrosshairConfig g_cfg = kDefaultConfig;
+static SRWLOCK g_configLock = SRWLOCK_INIT;
+static UINT g_configRevision = 1;
+static UINT g_uploadedRevision = 0;
 
 // ── Live config state ──────────────────────────────────────────────────────
 static char g_configPath[MAX_PATH] = {};
@@ -43,6 +53,12 @@ static HANDLE g_configThread = nullptr;
 static volatile bool g_threadRunning = false;
 
 // ── Config field parser ────────────────────────────────────────────────────
+static int hexDigit(char value) {
+    if (value >= '0' && value <= '9') return value - '0';
+    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+    return -1;
+}
+
 static void parseFields(const char* buf, CrosshairConfig* cfg) {
     auto key = [&](const char* k) -> const char* {
         char pat[64]; snprintf(pat, sizeof(pat), "\"%s\"", k);
@@ -53,21 +69,40 @@ static void parseFields(const char* buf, CrosshairConfig* cfg) {
     };
     const char* v;
     if ((v = key("shape")))     cfg->shape = atoi(v);
-    if ((v = key("size")))      cfg->size = atoi(v);
-    if ((v = key("gap")))       cfg->gap = atoi(v);
-    if ((v = key("thickness"))) cfg->thickness = atoi(v);
-    if ((v = key("stretch")))   cfg->stretch = atoi(v);
+    if ((v = key("size")))      cfg->size = (float)atof(v);
+    if ((v = key("gap")))       cfg->gap = (float)atof(v);
+    if ((v = key("thickness"))) cfg->thickness = (float)atof(v);
+    if ((v = key("stretch")))   cfg->stretch = (float)atof(v);
+    if ((v = key("chevronHeight"))) cfg->chevronHeight = (float)atof(v);
     if ((v = key("r")))         cfg->r = (float)atof(v);
     if ((v = key("g")))         cfg->g = (float)atof(v);
     if ((v = key("b")))         cfg->b = (float)atof(v);
     if ((v = key("opacity")))   cfg->opacity = (float)atof(v);
     if (strstr(buf, "\"outline\": false")) cfg->outline = false;
-    if (strstr(buf, "\"outline\": true"))  cfg->outline = true;
+    if (strstr(buf, "\"enabled\": false")) cfg->enabled = false;
+    if (cfg->shape != 4) return;
+
+    const char* start = key("pixels");
+    if (start) start = strchr(start, '"');
+    const char* end = start ? strchr(++start, '"') : nullptr;
+    if (!end || end - start != sizeof(cfg->pixels) * 2) {
+        cfg->enabled = false;
+        return;
+    }
+    for (auto& pixel : cfg->pixels) {
+        const int high = hexDigit(*start++);
+        const int low = hexDigit(*start++);
+        if (high < 0 || low < 0) {
+            cfg->enabled = false;
+            return;
+        }
+        pixel = (BYTE)(high * 16 + low);
+    }
 }
 
 // ── Full config loader ─────────────────────────────────────────────────────
 static void loadConfig(const char* path) {
-    FILE* f = fopen(path, "r");
+    FILE* f = fopen(path, "rb");
     if (!f) return;
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
@@ -75,13 +110,18 @@ static void loadConfig(const char* path) {
     if (len <= 0 || len > 65536) { fclose(f); return; }
     char* buf = (char*)malloc(len + 1);
     if (!buf) { fclose(f); return; }
-    fread(buf, 1, len, f);
-    buf[len] = 0;
+    const size_t read = fread(buf, 1, len, f);
+    buf[read] = 0;
     fclose(f);
 
-    parseFields(buf, &g_cfg);
-    if (strstr(buf, "\"enabled\": true"))  g_enabled = true;
-    if (strstr(buf, "\"enabled\": false")) g_enabled = false;
+    if (read == (size_t)len) {
+        CrosshairConfig cfg = kDefaultConfig;
+        parseFields(buf, &cfg);
+        AcquireSRWLockExclusive(&g_configLock);
+        g_cfg = cfg;
+        ++g_configRevision;
+        ReleaseSRWLockExclusive(&g_configLock);
+    }
     free(buf);
 }
 
@@ -92,6 +132,7 @@ static void checkConfigMtime() {
     if (!g_mtimeInit) {
         g_lastMtime = attrs.ftLastWriteTime;
         g_mtimeInit = true;
+        loadConfig(g_configPath);
         return;
     }
     if (memcmp(&attrs.ftLastWriteTime, &g_lastMtime, sizeof(FILETIME)) == 0) return;
@@ -113,9 +154,10 @@ static const char* kShader = R"SHADER(
 cbuffer XhairCB : register(b0) {
     float4 p0; // size, gap, thickness, stretch/100
     float4 p1; // r, g, b, opacity
-    float4 p2; // shape, outline, 0, 0
+    float4 p2; // shape, outline, chevron height, 0
     float4 p3; // width, height, 0, 0
 };
+Texture2D<float4> raster : register(t0);
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
 
 VSOut VS(uint id : SV_VertexID) {
@@ -126,8 +168,14 @@ VSOut VS(uint id : SV_VertexID) {
 }
 
 float4 PS(VSOut i) : SV_Target {
-    float2 px = i.uv * p3.xy;
+    float2 px = i.pos.xy;
     float2 c  = p3.xy * 0.5;
+    if (p2.x > 3.5) {
+        int2 pixel = int2(floor(px) - floor(c)) + 32;
+        if (any(pixel < 0) || any(pixel >= 64)) return float4(0, 0, 0, 0);
+        float4 ink = raster.Load(int3(pixel, 0));
+        return float4(ink.rgb, ink.a * p1.a);
+    }
     float2 d  = px - c;
     float ax  = abs(d.x), ay = abs(d.y);
     float th  = p0.z * 0.5;
@@ -135,6 +183,7 @@ float4 PS(VSOut i) : SV_Target {
     float ly  = p0.x + p0.y;
     float a   = 0.0;
     float3 col = p1.rgb;
+    const float3 borderColor = float3(0.03, 0.03, 0.03);
 
     if (p2.x < 0.5) {                       // cross
         bool h = (ax>=p0.y)&&(ax<lx)&&(ay<th);
@@ -144,24 +193,33 @@ float4 PS(VSOut i) : SV_Target {
             float ot = th+1.0;
             bool ho=(ax>=p0.y-1.0)&&(ax<lx+1.0)&&(ay<ot)&&(ay>=th);
             bool vo=(ay>=p0.y-1.0)&&(ay<ly+1.0)&&(ax<ot)&&(ax>=th);
-            if (ho||vo){ a=p1.a*0.5; col=float3(0.03); }
+            if (ho||vo){ a=p1.a*0.5; col=borderColor; }
         }
     } else if (p2.x < 1.5) {               // dot
         float rd = p0.x*0.5, dist = length(d);
         if (dist<=rd) a = p1.a;
-        if (p2.y>0.5 && dist>rd && dist<=rd+1.5){ a=p1.a*0.5; col=float3(0.03); }
-    } else {                                // circle
+        if (p2.y>0.5 && dist>rd && dist<=rd+1.5){ a=p1.a*0.5; col=borderColor; }
+    } else if (p2.x < 2.5) {              // circle
         float rd = p0.x, dist = length(d);
         float inr = rd-th, outr = rd+th;
         if (dist>=inr && dist<=outr) a = p1.a;
-        if (p2.y>0.5 && dist>=inr-1.5 && dist<=outr+1.5){ a=p1.a*0.5; col=float3(0.03); }
+        if (p2.y>0.5 && a == 0.0 && dist>=inr-1.5 && dist<=outr+1.5){ a=p1.a*0.5; col=borderColor; }
+    } else {                               // chevron
+        float2 position = float2(ax, d.y);
+        float2 arm = float2(p0.x * 0.5, p2.z);
+        float along = saturate(dot(position, arm) / max(dot(arm, arm), 0.0001));
+        float edge = length(position - along * arm) - th;
+        float fill = saturate(0.5 - edge);
+        float border = p2.y > 0.5 ? saturate(1.5 - edge) - fill : 0.0;
+        a = (fill + border) * p1.a;
+        if (a > 0.0) col = (fill * col + border * borderColor) / (fill + border);
     }
     return float4(col, a);
 }
 )SHADER";
 
 // ── Init graphics pipeline ─────────────────────────────────────────────────
-static void initGraphics(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
+static void initGraphics(ID3D11Device* dev) {
     if (g_ready) return;
     ID3DBlob *vs=nullptr, *ps=nullptr, *err=nullptr;
     if (FAILED(D3DCompile(kShader, strlen(kShader), nullptr, nullptr, nullptr,
@@ -184,29 +242,67 @@ static void initGraphics(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     D3D11_RASTERIZER_DESC rsd={};
     rsd.FillMode=D3D11_FILL_SOLID; rsd.CullMode=D3D11_CULL_NONE; rsd.DepthClipEnable=false;
     if (FAILED(dev->CreateRasterizerState(&rsd,&g_rs))) return;
+
+    D3D11_BLEND_DESC blend = {};
+    auto& target = blend.RenderTarget[0];
+    target.BlendEnable = TRUE;
+    target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    target.BlendOp = D3D11_BLEND_OP_ADD;
+    target.SrcBlendAlpha = D3D11_BLEND_ZERO;
+    target.DestBlendAlpha = D3D11_BLEND_ONE;
+    target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(dev->CreateBlendState(&blend, &g_blend))) return;
+
+    D3D11_TEXTURE2D_DESC pixels = {};
+    pixels.Width = pixels.Height = kRasterSize;
+    pixels.ArraySize = pixels.MipLevels = pixels.SampleDesc.Count = 1;
+    pixels.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pixels.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(dev->CreateTexture2D(&pixels, nullptr, &g_pixels))) return;
+    if (FAILED(dev->CreateShaderResourceView(g_pixels, nullptr, &g_pixelView))) return;
     g_ready = true;
 }
 
 // ── Draw crosshair (save/restore pipeline state) ───────────────────────────
 static void drawCrosshair(ID3D11DeviceContext* ctx) {
-    if (!g_ready || !g_enabled || !ctx) return;
+    if (!g_ready || !ctx) return;
+    AcquireSRWLockShared(&g_configLock);
+    const CrosshairConfig cfg = g_cfg;
+    const UINT revision = g_configRevision;
+    ReleaseSRWLockShared(&g_configLock);
+    if (!cfg.enabled) return;
 
     D3D11_MAPPED_SUBRESOURCE m;
-    if (SUCCEEDED(ctx->Map(g_cb,0,D3D11_MAP_WRITE_DISCARD,0,&m))) {
-        float* p=(float*)m.pData;
-        p[0]=(float)g_cfg.size;  p[1]=(float)g_cfg.gap;
-        p[2]=(float)g_cfg.thickness; p[3]=(float)g_cfg.stretch/100.0f;
-        p[4]=g_cfg.r; p[5]=g_cfg.g; p[6]=g_cfg.b; p[7]=g_cfg.opacity;
-        p[8]=(float)g_cfg.shape; p[9]=g_cfg.outline?1.0f:0.0f;
-        p[10]=0; p[11]=0;
-        p[12]=(float)g_width; p[13]=(float)g_height; p[14]=0; p[15]=0;
-        ctx->Unmap(g_cb,0);
+    if (FAILED(ctx->Map(g_cb,0,D3D11_MAP_WRITE_DISCARD,0,&m))) return;
+    const float constants[] = {
+        cfg.size, cfg.gap, cfg.thickness, cfg.stretch / 100.0f,
+        cfg.r, cfg.g, cfg.b, cfg.opacity,
+        (float)cfg.shape, cfg.outline ? 1.0f : 0.0f, cfg.chevronHeight, 0,
+        (float)g_width, (float)g_height, 0, 0,
+    };
+    memcpy(m.pData, constants, sizeof(constants));
+    ctx->Unmap(g_cb,0);
+    if (cfg.shape == 4 && g_uploadedRevision != revision) {
+        ctx->UpdateSubresource(g_pixels, 0, nullptr, cfg.pixels, kRasterSize * 4, 0);
+        g_uploadedRevision = revision;
     }
 
     ID3D11RasterizerState* oRS=nullptr; ctx->RSGetState(&oRS);
     ID3D11PixelShader*    oPS=nullptr; ctx->PSGetShader(&oPS,nullptr,nullptr);
     ID3D11VertexShader*   oVS=nullptr; ctx->VSGetShader(&oVS,nullptr,nullptr);
     ID3D11InputLayout*    oIL=nullptr; ctx->IAGetInputLayout(&oIL);
+    D3D11_PRIMITIVE_TOPOLOGY oTopology;
+    ctx->IAGetPrimitiveTopology(&oTopology);
+    ID3D11BlendState* oBlend = nullptr;
+    FLOAT oBlendFactor[4];
+    UINT oSampleMask;
+    ctx->OMGetBlendState(&oBlend, oBlendFactor, &oSampleMask);
+    ID3D11ShaderResourceView* oPixels = nullptr;
+    ctx->PSGetShaderResources(0, 1, &oPixels);
+    ID3D11Buffer* oCB = nullptr;
+    ctx->PSGetConstantBuffers(0, 1, &oCB);
     ID3D11Buffer* oVB=nullptr; UINT oStr=0,oOff=0;
     ctx->IAGetVertexBuffers(0,1,&oVB,&oStr,&oOff);
 
@@ -215,16 +311,25 @@ static void drawCrosshair(ID3D11DeviceContext* ctx) {
     ctx->VSSetShader(g_vs,nullptr,0);
     ctx->PSSetShader(g_ps,nullptr,0);
     ctx->RSSetState(g_rs);
+    ctx->OMSetBlendState(g_blend, nullptr, 0xffffffff);
+    ctx->PSSetShaderResources(0, 1, &g_pixelView);
     ID3D11Buffer* bufs[1]={g_cb};
     ctx->PSSetConstantBuffers(0,1,bufs);
     ctx->Draw(3,0);
 
     ctx->IASetInputLayout(oIL);
+    ctx->IASetPrimitiveTopology(oTopology);
     ID3D11Buffer* vbs[1]={oVB};
     ctx->IASetVertexBuffers(0,1,vbs,&oStr,&oOff);
     ctx->VSSetShader(oVS,nullptr,0);
     ctx->PSSetShader(oPS,nullptr,0);
     ctx->RSSetState(oRS);
+    ctx->OMSetBlendState(oBlend, oBlendFactor, oSampleMask);
+    ctx->PSSetShaderResources(0, 1, &oPixels);
+    ctx->PSSetConstantBuffers(0, 1, &oCB);
+    if (oBlend) oBlend->Release();
+    if (oPixels) oPixels->Release();
+    if (oCB) oCB->Release();
     if(oRS)oRS->Release(); if(oPS)oPS->Release();
     if(oVS)oVS->Release(); if(oIL)oIL->Release(); if(oVB)oVB->Release();
 }
@@ -312,7 +417,7 @@ HRESULT WINAPI D3D11CreateDevice(
         g_device = *ppDevice;
         g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
         if (!g_context) g_device->GetImmediateContext(&g_context);
-        initGraphics(g_device, g_context);
+        initGraphics(g_device);
     }
     return hr;
 }
@@ -331,7 +436,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
         g_device = *ppDevice;
         g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
         if (!g_context) g_device->GetImmediateContext(&g_context);
-        initGraphics(g_device, g_context);
+        initGraphics(g_device);
         if (ppSC && *ppSC) hookSwapChain(*ppSC);
     }
     return hr;

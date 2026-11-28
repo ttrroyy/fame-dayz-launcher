@@ -146,17 +146,13 @@
     };
   }
 
-  function requiresOverlayOrReshade(design) {
-    return design.shape === 'chevron' || Boolean(design.imagePreset || design.layers);
-  }
-
   function availableDesign(design, reshadeFix) {
     if (design.mode === 'overlay') return design;
-    const mode = reshadeFix ? 'reshade' : requiresOverlayOrReshade(design) ? 'overlay' : 'dll';
+    const mode = reshadeFix ? 'reshade' : 'dll';
     return design.mode === mode ? design : { ...design, mode };
   }
 
-  const api = { viewport, rasterSize, maxLayers, presets, normalize, fromStored, svg, legacyGeometry, availableDesign, requiresOverlayOrReshade, pixelSpans, rasterSpans };
+  const api = { viewport, rasterSize, maxLayers, presets, normalize, fromStored, svg, legacyGeometry, availableDesign, pixelSpans, rasterSpans };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.FDZLCrosshair = api;
 })();

@@ -1,6 +1,6 @@
 const koffi = require('koffi');
+const { isDayzProcess } = require('./game-process');
 const user = koffi.load('user32.dll');
-const kernel = koffi.load('kernel32.dll');
 const shell = koffi.load('shell32.dll');
 const enumModes = user.func('bool EnumDisplaySettingsExW(str16, uint32_t, void *, uint32_t)');
 const changeMode = user.func('int32_t ChangeDisplaySettingsExW(str16, void *, void *, uint32_t, void *)');
@@ -13,9 +13,6 @@ const setStyle = user.func('int32_t SetWindowLongW(void *, int32_t, int32_t)');
 const placeWindow = user.func('bool SetWindowPos(void *, void *, int32_t, int32_t, int32_t, int32_t, uint32_t)');
 const windowRect = user.func('bool GetWindowRect(void *, void *)');
 const pingWindow = user.func('intptr_t SendMessageTimeoutW(void *, uint32_t, uintptr_t, intptr_t, uint32_t, uint32_t, void *)');
-const openProcess = kernel.func('void *OpenProcess(uint32_t, bool, uint32_t)');
-const imageName = kernel.func('bool QueryFullProcessImageNameW(void *, uint32_t, void *, void *)');
-const closeHandle = kernel.func('bool CloseHandle(void *)');
 const isAdmin = shell.func('bool IsUserAnAdmin()');
 const enumWindows = user.func('bool EnumWindows(void *, void *)');
 const windowText = user.func('int32_t GetWindowTextW(void *, void *, int32_t)');
@@ -77,28 +74,19 @@ function switchMode(target) {
 
 let lastPid;
 let lastWasDayZ = false;
+let nextProcessCheck = 0;
 function foregroundDayz() {
   const hwnd = foreground();
   if (!hwnd) return null;
   const pid = Buffer.alloc(4);
   if (!windowPid(hwnd, pid)) return null;
   const id = pid.readUInt32LE();
-  if (id !== lastPid) {
+  const now = Date.now();
+  if (id !== lastPid || now >= nextProcessCheck) {
     lastPid = id;
-    lastWasDayZ = false;
-    const process = openProcess(0x1000, false, id);
-    if (process) {
-      try {
-        const value = Buffer.alloc(65536);
-        const count = Buffer.alloc(4);
-        count.writeUInt32LE(value.length / 2);
-        if (imageName(process, 0, value, count)) {
-          lastWasDayZ = /(?:^|[\\/])DayZ_x64\.exe$/iu.test(value.toString('utf16le', 0, count.readUInt32LE() * 2));
-        }
-      } finally {
-        closeHandle(process);
-      }
-    }
+    nextProcessCheck = now + 750;
+    try { lastWasDayZ = isDayzProcess(id); }
+    catch { lastWasDayZ = false; }
   }
   return lastWasDayZ ? hwnd : null;
 }

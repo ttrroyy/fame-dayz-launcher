@@ -2,6 +2,7 @@ const { COPYFILE_EXCL } = require('node:fs').constants;
 const { createHash, randomUUID } = require('node:crypto');
 const { copyFile, link, lstat, readFile, rm } = require('node:fs/promises');
 const path = require('node:path');
+const { rasterSize, rasterSpans } = require('./crosshair');
 const { replaceCrosshairFile } = require('./crosshair-session');
 
 // These two FDZL builds lack the D3D11CreateDevice export imported by DayZ.
@@ -16,9 +17,19 @@ function designToConfig(design) {
   const r = parseInt(hex.slice(1, 3), 16) / 255;
   const g = parseInt(hex.slice(3, 5), 16) / 255;
   const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const hasPixels = Boolean(design.imagePreset || design.layers);
+  let pixels;
+  if (hasPixels) {
+    const rgba = Buffer.alloc(rasterSize ** 2 * 4);
+    for (const [x, y, width, ink] of rasterSpans(design)) {
+      const offset = ((y + rasterSize / 2) * rasterSize + x + rasterSize / 2) * 4;
+      rgba.fill(Buffer.from(ink, 'hex'), offset, offset + width * 4);
+    }
+    pixels = rgba.toString('hex');
+  }
   return {
     enabled: true,
-    shape: design.shape === 'cross' ? 0 : design.shape === 'dot' ? 1 : 2,
+    shape: hasPixels ? 4 : Math.max(0, ['cross', 'dot', 'circle', 'chevron'].indexOf(design.shape)),
     size: design.size,
     gap: design.gap,
     thickness: design.thickness,
@@ -26,6 +37,8 @@ function designToConfig(design) {
     r, g, b,
     opacity: design.opacity / 100,
     outline: design.outline !== false,
+    chevronHeight: design.chevronHeight ?? 4,
+    ...(pixels ? { pixels } : {}),
   };
 }
 
@@ -116,6 +129,11 @@ async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, o
   const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
   const [hook, d3dBytes, dxgiBytes] = await Promise.all([readDll(source), readDll(d3d), readDll(dxgi)]);
   if (!hook) throw new Error('DLL прицела FDZL отсутствует в сборке.');
+  if (isIncompatibleHook(hook)) {
+    const error = new Error('В этой сборке DLL прицела D3D несовместима с DayZ.');
+    error.code = 'FDZL_D3D_UNSUPPORTED';
+    throw error;
+  }
   if (d3dBytes && !isReshadeDll(d3dBytes)) throw new Error('d3d11.dll занят другой программой.');
   if (d3dBytes && isReshadeDll(dxgiBytes)) throw new Error('Найдены две DLL ReShade. Оба файла сохранены.');
   const original = d3dBytes ? d3d : isReshadeDll(dxgiBytes) ? dxgi : null;
