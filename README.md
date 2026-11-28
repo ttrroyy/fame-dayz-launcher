@@ -4,7 +4,13 @@
 
 <h1 align="center">FDZL</h1>
 
-<p align="center">Лаунчер DayZ для Windows x64</p>
+<p align="center"><strong>Лаунчер DayZ с открытым исходным кодом</strong></p>
+
+<p align="center">
+  <img src="src/flag-ru.png" width="20" alt=""> Русский&nbsp;&nbsp;
+  <img src="src/flag-en.png" width="20" alt=""> English&nbsp;&nbsp;
+  <img src="src/flag-uk.png" width="20" alt=""> Українська
+</p>
 
 ![Главный экран FDZL со списком серверов DayZ](docs/launcher.png)
 
@@ -14,10 +20,6 @@
 - Моды из Steam Workshop. Видно, какие моды нужны серверу, что уже установлено и с чем запустится игра.
 - Прямое подключение по IP и порту, параметры запуска и журнал ошибок.
 - Редактор прицела с готовыми пресетами, слоями и рисованием по пикселям.
-
-## Скачать
-
-[Выпуски на GitHub](https://github.com/ttrroyy/fame-dayz-launcher/releases)
 
 Для работы нужны запущенный Steam и установленная DayZ. Если лаунчер не найдёт игру, укажите её папку в настройках.
 
