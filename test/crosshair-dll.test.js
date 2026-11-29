@@ -72,19 +72,28 @@ test('every preset keeps D3D mode and encodes its native geometry or RGBA pixels
 
 test('ordinary restore preserves ReShade and hooks restore the original to the current fix setting', async t => {
   const f = await setup(t);
+  // ReShade in d3d11.dll; no hook yet → restore is a no-op
   await f.put('d3d11.dll', reshade);
   await f.restore(true);
   assert.deepEqual(await f.get('d3d11.dll'), reshade);
 
+  // Install (reshadeFix=true): hook → dxgi.dll, ReShade backed up from d3d11.dll
   await f.install(true);
-  assert.deepEqual(await f.get('d3d11.dll'), hook);
+  assert.deepEqual(await f.get('dxgi.dll'), hook);
   assert.deepEqual(await f.get('fdzl-reshade-backup.dll'), reshade);
+  await assert.rejects(f.get('d3d11.dll'), { code: 'ENOENT' });
+
+  // Restore (reshadeFix=false): hook removed, backup → dxgi.dll
   await f.restore(false);
   assert.deepEqual(await f.get('dxgi.dll'), reshade);
-  await assert.rejects(f.get('d3d11.dll'), { code: 'ENOENT' });
   await assert.rejects(f.get('fdzl-reshade-backup.dll'), { code: 'ENOENT' });
 
+  // Install (reshadeFix=false): hook → dxgi.dll (replacing ReShade)
   await f.install(false);
+  assert.deepEqual(await f.get('dxgi.dll'), hook);
+  assert.deepEqual(await f.get('fdzl-reshade-backup.dll'), reshade);
+
+  // Restore (reshadeFix=true): hook removed, backup → d3d11.dll
   await f.restore(true);
   assert.deepEqual(await f.get('d3d11.dll'), reshade);
   await assert.rejects(f.get('dxgi.dll'), { code: 'ENOENT' });
@@ -94,13 +103,19 @@ test('startup recovery keeps the backup if the restoration path was replaced', a
   const f = await setup(t);
   await f.put('d3d11.dll', reshade);
   await f.install(true);
+  // After install: dxgi.dll=hook, backup=reshade, d3d11.dll=gone
+  assert.deepEqual(await f.get('dxgi.dll'), hook);
+  assert.deepEqual(await f.get('fdzl-reshade-backup.dll'), reshade);
+
+  // Someone replaces the restoration target (d3d11.dll for reshadeFix=true)
   await f.put('d3d11.dll', foreign);
   await assert.rejects(f.restore(true), /уже занят/u);
   assert.deepEqual(await f.get('d3d11.dll'), foreign);
   assert.deepEqual(await f.get('fdzl-reshade-backup.dll'), reshade);
-  // Hudsight-style: foreign DLL is backed up, hook installed on top
+
+  // Re-install: foreign DLL backed up, hook reinstalled
   await f.install(true);
-  assert.deepEqual(await f.get('d3d11.dll'), hook);
+  assert.deepEqual(await f.get('dxgi.dll'), hook);
   assert.deepEqual(await f.get('fdzl-reshade-backup.dll'), foreign);
 });
 
@@ -115,9 +130,12 @@ test('a failed D3D setup restores the parked ReShade bytes', async t => {
 
 test('recovery is repeatable after an interrupted copy', async t => {
   const f = await setup(t);
+  // Interrupted state: backup exists, dxgi.dll has the original (not our hook)
   await f.put('fdzl-reshade-backup.dll', reshade);
   await f.put('dxgi.dll', reshade);
+  // First restore: backup → d3d11.dll, dxgi.dll cleaned up
   await f.restore(true);
+  // Second restore: idempotent no-op
   await f.restore(true);
   assert.deepEqual(await f.get('d3d11.dll'), reshade);
   await assert.rejects(f.get('dxgi.dll'), { code: 'ENOENT' });

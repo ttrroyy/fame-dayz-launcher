@@ -104,23 +104,28 @@ async function moveReshadeDll(file, target, expected) {
 async function removeDllCrosshair(directory, resourcesPath, reshadeFix) {
   if (!directory) return;
   const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
-  const [owned, d3dBytes, saved] = await Promise.all([readDll(source), readDll(d3d), readDll(backup)]);
-  const hasHook = Boolean(d3dBytes && (owned?.equals(d3dBytes) || isIncompatibleHook(d3dBytes)));
+  const [owned, d3dBytes, dxgiBytes, saved] = await Promise.all([readDll(source), readDll(d3d), readDll(dxgi), readDll(backup)]);
+  const hasHook = Boolean(dxgiBytes && (owned?.equals(dxgiBytes) || isIncompatibleHook(dxgiBytes)));
   if (saved) {
     if (saved.subarray(0, 2).toString() !== 'MZ') throw new Error('Резервный файл не распознан: ' + backup);
     const target = reshadeFix ? d3d : dxgi;
-    const targetBytes = reshadeFix ? d3dBytes : await readDll(dxgi);
-    if (targetBytes && !(reshadeFix && hasHook) && !targetBytes.equals(saved)) {
+    let targetBytes = await readDll(target);
+    if (targetBytes && !targetBytes.equals(saved) && !(hasHook && owned?.equals(targetBytes))) {
       throw new Error('Не удалось вернуть ReShade: файл ' + target + ' уже занят. Резервная копия: ' + backup);
     }
-    if (hasHook) await removeMatching(d3d, d3dBytes);
-    if (!targetBytes || reshadeFix && hasHook) await copyVerified(backup, target, saved);
+    if (hasHook) await removeMatching(dxgi, dxgiBytes);
+    if (target === dxgi) targetBytes = await readDll(dxgi);
+    if (targetBytes) await rm(target, { force: true });
+    await copyVerified(backup, target, saved);
     if (!(await readDll(target))?.equals(saved)) throw new Error('Не удалось проверить восстановленный ReShade: ' + target);
-    const other = reshadeFix ? dxgi : d3d;
-    if ((await readDll(other))?.equals(saved)) await removeMatching(other, saved);
     await removeMatching(backup, saved);
+    // Clean up dxgi.dll if it still has the original (interrupted copy scenario)
+    if (target !== dxgi) {
+      const dxgiNow = await readDll(dxgi);
+      if (dxgiNow && dxgiNow.equals(saved)) await rm(dxgi, { force: true });
+    }
   } else if (hasHook) {
-    await removeMatching(d3d, d3dBytes);
+    await removeMatching(dxgi, dxgiBytes);
   }
   if (hasHook) await rm(path.join(directory, 'fdzl_crosshair.json'), { force: true });
 }
@@ -134,19 +139,19 @@ async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, o
     error.code = 'FDZL_D3D_UNSUPPORTED';
     throw error;
   }
-  // Hudsight-style: back up whatever is in d3d11.dll and drop our hook
-  const isOurHook = d3dBytes && hook.equals(d3dBytes);
-  if (d3dBytes && isReshadeDll(dxgiBytes)) throw new Error('Найдены две DLL ReShade. Оба файла сохранены.');
+  // Hudsight-style: back up the original DLL and drop our hook in dxgi.dll
+  const isOurHook = dxgiBytes && hook.equals(dxgiBytes);
+  if (d3dBytes && isReshadeDll(d3dBytes) && dxgiBytes && isReshadeDll(dxgiBytes))
+    throw new Error('Найдены две DLL ReShade. Оба файла сохранены.');
   try {
-    if (d3dBytes && isOurHook) {
-      await removeMatching(d3d, d3dBytes);
-    } else if (d3dBytes) {
+    const origFile = reshadeFix ? d3d : dxgi;
+    const origBytes = reshadeFix ? d3dBytes : dxgiBytes;
+    if (origBytes && !hook.equals(origBytes)) {
       await rm(backup, { force: true }).catch(() => {});
-      await moveReshadeDll(d3d, backup, d3dBytes);
-    } else if (isReshadeDll(dxgiBytes)) {
-      await moveReshadeDll(dxgi, backup, dxgiBytes);
+      await moveReshadeDll(origFile, backup, origBytes);
     }
-    await copyVerified(source, d3d, hook);
+    if (dxgiBytes && isOurHook) await removeMatching(dxgi, dxgiBytes);
+    await copyVerified(source, dxgi, hook);
     await writeDllJson(directory, design, options);
   } catch (error) {
     try { await removeDllCrosshair(directory, resourcesPath, reshadeFix); }
