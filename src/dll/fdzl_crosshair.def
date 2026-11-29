@@ -1,15 +1,3 @@
 LIBRARY fdzl_crosshair
 EXPORTS
-    CreateDXGIFactory
-    CreateDXGIFactory1
-    CreateDXGIFactory2
-    CreateDXGIFactory4
-    DXGIGetAdapter1
-    DXGIGetAdapter2
-    DXGIGetDebugInterface1
-    D3D11CreateDevice
-    D3D11CreateDeviceAndSwapChain
-    D3D11CreateInfoQueue
-    D3D11Shutdown
-    D3D11RegisterMultithreadProtectedDevice
-    D3D11RegisterMultithreadProtectedDeviceContext
+    FDZLGetVersion

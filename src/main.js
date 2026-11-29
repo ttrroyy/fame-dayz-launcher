@@ -5,7 +5,7 @@ if (!app.requestSingleInstanceLock()) {
   return;
 }
 
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { mkdir, readdir, readFile, rename, writeFile, stat } = require('node:fs/promises');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -19,7 +19,7 @@ const { crosshairSession, changeCrosshairSession, overlayDesign } = require('./c
 const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
-const { dayzIsRunning, stopDayz } = require('./game-process');
+const { dayzIsRunning, dayzGamePid, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
 const { reshadeCrosshairPath, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
 const { readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair, writeDllJson } = require('./crosshair-dll');
@@ -323,7 +323,7 @@ async function readGameCrosshair(previous) {
   if (!directory) return previous;
   try {
     const [loaded, bundled] = await Promise.all([
-      readDll(path.join(directory, 'd3d11.dll')),
+      readDll(path.join(directory, 'fdzl_crosshair.dll')),
       readDll(path.join(crosshairResources(), 'fix', 'fdzl_crosshair.dll')),
     ]);
     if (bundled && loaded?.equals(bundled)) return { native: 'dll', overlay: null };
@@ -476,6 +476,11 @@ async function startGame(server, modIds, password, signal) {
   try {
     await openGame(server, modPaths, password, signal);
     signal.throwIfAborted();
+    // 5. Inject crosshair DLL (Hudsight-style)
+    if (useDll) {
+      launchProgress('injectingCrosshair');
+      await injectCrosshair(signal);
+    }
     launchProgress('dayzStarted');
     monitorGame();
     if (launchOptions.trayOnLaunch && !window.isDestroyed()) hideInTray();
@@ -497,6 +502,26 @@ async function spawnGame(executable, args) {
     });
     child.unref();
   }
+}
+
+async function injectCrosshair(signal) {
+  const injector = path.join(directory, 'fdzl_inject.exe');
+  const dll = path.join(directory, 'fdzl_crosshair.dll');
+  let pid;
+  const startedAt = Date.now();
+  for (;;) {
+    signal.throwIfAborted();
+    pid = dayzGamePid();
+    if (pid) break;
+    if (Date.now() - startedAt > 15000) throw new Error('Не удалось найти PID DayZ_x64.exe.');
+    await sleep(250, undefined, { signal });
+  }
+  await new Promise((resolve, reject) => {
+    execFile(injector, [String(pid), dll], { timeout: 10000, windowsHide: true }, (error, stdout, stderr) => {
+      if (error) reject(new Error('Инжекция прицела: ' + (stderr || error.message).trim()));
+      else resolve(stdout);
+    });
+  });
 }
 
 async function openGame(server, modPaths, password, signal) {

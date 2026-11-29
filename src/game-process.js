@@ -40,6 +40,10 @@ function isDayzProcess(pid) {
   return processes().some(process => process.pid === pid && process.name === gameImage);
 }
 
+function dayzGamePid() {
+  return processes().find(p => p.name === gameImage)?.pid;
+}
+
 function stopOne(process, expected) {
   const handle = open(0x1001, 0, process.pid);
   if (!handle) return 'denied';
@@ -82,4 +86,4 @@ async function stopDayz(directory, launching = false) {
   throw new Error('Windows не завершила один из процессов DayZ. Если игра запущена от администратора, откройте FDZL с теми же правами.');
 }
 
-module.exports = { dayzIsRunning, isDayzProcess, stopDayz };
+module.exports = { dayzIsRunning, isDayzProcess, dayzGamePid, stopDayz };

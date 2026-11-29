@@ -1,14 +1,13 @@
-// fdzl_crosshair.cpp — FDZL DXGI Proxy DLL (crosshair overlay)
+// fdzl_crosshair.cpp — FDZL Injected Crosshair DLL (Hudsight-style)
 // Build: x86_64-w64-mingw32-g++ -shared -static -O2 -std=gnu++17
 //
-// Loaded by the game as dxgi.dll. Forwards CreateDXGIFactory* to the real
-// system dxgi.dll, hooks IDXGIFactory::CreateSwapChain* to intercept swap
-// chain creation, then hooks IDXGISwapChain::Present (vtable index 11)
-// to draw the crosshair overlay.
+// Injected into DayZ_x64.exe via fdzl_inject.exe (CreateRemoteThread + LoadLibraryA).
+// NOT a proxy: the game loads its own d3d11.dll / dxgi.dll from system.
+// This DLL hooks D3D11CreateDevice, D3D11CreateDeviceAndSwapChain, and
+// CreateDXGIFactory1 via inline (MinHook-style) patches, then hooks
+// IDXGISwapChain::Present (vtable index 11) to draw the crosshair.
 //
-// Hudsight-style: no circular load, minimal DllMain, lazy init.
-//
-// Live config: polls fdzl_crosshair.json mtime every 500 ms.
+// Live config: polls fdzl_crosshair.json (next to this DLL) mtime every 500 ms.
 
 #include <windows.h>
 #include <dxgi.h>
@@ -17,9 +16,9 @@
 #include <d3dcompiler.h>
 #include <stdio.h>
 #include <string.h>
+#include <cstdint>
 
 // ── Globals ────────────────────────────────────────────────────────────────
-static HMODULE g_realDXGI = nullptr;
 static ID3D11Device* g_device = nullptr;
 static ID3D11DeviceContext* g_context = nullptr;
 static ID3D11VertexShader* g_vs = nullptr;
@@ -48,13 +47,69 @@ static SRWLOCK g_configLock = SRWLOCK_INIT;
 static UINT g_configRevision = 1;
 static UINT g_uploadedRevision = 0;
 
-// ── Live config state ──────────────────────────────────────────────────────
+// ── Config state ───────────────────────────────────────────────────────────
 static char g_configPath[MAX_PATH] = {};
 static FILETIME g_lastMtime = {};
 static bool g_mtimeInit = false;
 static HANDLE g_configThread = nullptr;
 static volatile bool g_threadRunning = false;
 static volatile LONG g_lazyInit = 0;
+
+// ── Real DLL handles ───────────────────────────────────────────────────────
+static HMODULE g_realD3D11 = nullptr;
+static HMODULE g_realDXGI = nullptr;
+
+// ── Inline hooking (MinHook-style) ─────────────────────────────────────────
+static constexpr size_t kHookSize = 32; // bytes copied into trampoline
+static constexpr size_t kJmpSize = 5;   // E9 + 32-bit relative offset
+
+struct InlineHook {
+    BYTE* target;
+    BYTE* hook;
+    BYTE* trampoline; // [original kHookSize bytes][JMP back to target+kHookSize]
+    BYTE savedBytes[kHookSize];
+    bool active;
+};
+
+static InlineHook g_hookCreateDevice = {};
+static InlineHook g_hookCreateDeviceSC = {};
+static InlineHook g_hookCreateFactory1 = {};
+static InlineHook g_hookCreateFactory2 = {};
+
+static bool installHook(InlineHook& hk, BYTE* target, BYTE* hook) {
+    if (hk.active) return true;
+    hk.target = target;
+    hk.hook = hook;
+    memcpy(hk.savedBytes, target, kHookSize);
+
+    // Allocate executable trampoline
+    hk.trampoline = (BYTE*)VirtualAlloc(nullptr, kHookSize + kJmpSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!hk.trampoline) return false;
+    memcpy(hk.trampoline, target, kHookSize);
+    // Append JMP back to target + kHookSize
+    hk.trampoline[kHookSize] = 0xE9;
+    *(int32_t*)(hk.trampoline + kHookSize + 1) = (int32_t)(target + kHookSize - (hk.trampoline + kHookSize + kJmpSize));
+
+    // Patch target with JMP to hook
+    DWORD oldProtect;
+    if (!VirtualProtect(target, kJmpSize, PAGE_EXECUTE_READWRITE, &oldProtect)) return false;
+    target[0] = 0xE9;
+    *(int32_t*)(target + 1) = (int32_t)(hook - (target + kJmpSize));
+    VirtualProtect(target, kJmpSize, oldProtect, &oldProtect);
+    hk.active = true;
+    return true;
+}
+
+static void removeHook(InlineHook& hk) {
+    if (!hk.active) return;
+    DWORD oldProtect;
+    VirtualProtect(hk.target, kHookSize, PAGE_EXECUTE_READWRITE, &oldProtect);
+    memcpy(hk.target, hk.savedBytes, kHookSize);
+    VirtualProtect(hk.target, kHookSize, oldProtect, &oldProtect);
+    VirtualFree(hk.trampoline, 0, MEM_RELEASE);
+    hk.trampoline = nullptr;
+    hk.active = false;
+}
 
 // ── Config field parser ────────────────────────────────────────────────────
 static int hexDigit(char value) {
@@ -72,16 +127,16 @@ static void parseFields(const char* buf, CrosshairConfig* cfg) {
         return p ? p + 1 : nullptr;
     };
     const char* v;
-    if ((v = key("shape")))     cfg->shape = atoi(v);
-    if ((v = key("size")))      cfg->size = (float)atof(v);
-    if ((v = key("gap")))       cfg->gap = (float)atof(v);
-    if ((v = key("thickness"))) cfg->thickness = (float)atof(v);
-    if ((v = key("stretch")))   cfg->stretch = (float)atof(v);
+    if ((v = key("shape")))         cfg->shape = atoi(v);
+    if ((v = key("size")))          cfg->size = (float)atof(v);
+    if ((v = key("gap")))           cfg->gap = (float)atof(v);
+    if ((v = key("thickness")))     cfg->thickness = (float)atof(v);
+    if ((v = key("stretch")))       cfg->stretch = (float)atof(v);
     if ((v = key("chevronHeight"))) cfg->chevronHeight = (float)atof(v);
-    if ((v = key("r")))         cfg->r = (float)atof(v);
-    if ((v = key("g")))         cfg->g = (float)atof(v);
-    if ((v = key("b")))         cfg->b = (float)atof(v);
-    if ((v = key("opacity")))   cfg->opacity = (float)atof(v);
+    if ((v = key("r")))             cfg->r = (float)atof(v);
+    if ((v = key("g")))             cfg->g = (float)atof(v);
+    if ((v = key("b")))             cfg->b = (float)atof(v);
+    if ((v = key("opacity")))       cfg->opacity = (float)atof(v);
     if (strstr(buf, "\"outline\": false")) cfg->outline = false;
     if (strstr(buf, "\"enabled\": false")) cfg->enabled = false;
     if (cfg->shape != 4) return;
@@ -96,15 +151,11 @@ static void parseFields(const char* buf, CrosshairConfig* cfg) {
     for (auto& pixel : cfg->pixels) {
         const int high = hexDigit(*start++);
         const int low = hexDigit(*start++);
-        if (high < 0 || low < 0) {
-            cfg->enabled = false;
-            return;
-        }
+        if (high < 0 || low < 0) { cfg->enabled = false; return; }
         pixel = (BYTE)(high * 16 + low);
     }
 }
 
-// ── Full config loader ─────────────────────────────────────────────────────
 static void loadConfig(const char* path) {
     FILE* f = fopen(path, "rb");
     if (!f) return;
@@ -117,7 +168,6 @@ static void loadConfig(const char* path) {
     const size_t read = fread(buf, 1, len, f);
     buf[read] = 0;
     fclose(f);
-
     if (read == (size_t)len) {
         CrosshairConfig cfg = kDefaultConfig;
         parseFields(buf, &cfg);
@@ -129,7 +179,6 @@ static void loadConfig(const char* path) {
     free(buf);
 }
 
-// ── Mtime check ────────────────────────────────────────────────────────────
 static void checkConfigMtime() {
     WIN32_FILE_ATTRIBUTE_DATA attrs;
     if (!GetFileAttributesExA(g_configPath, GetFileExInfoStandard, &attrs)) return;
@@ -144,21 +193,12 @@ static void checkConfigMtime() {
     loadConfig(g_configPath);
 }
 
-// ── Config thread ──────────────────────────────────────────────────────────
 static DWORD WINAPI configThread(LPVOID) {
     while (g_threadRunning) {
         Sleep(500);
         checkConfigMtime();
     }
     return 0;
-}
-
-// ── Lazy init (called on first export, NOT in DllMain) ─────────────────────
-static void lazyInit() {
-    if (InterlockedCompareExchange(&g_lazyInit, 1, 0) != 0) return;
-    loadConfig(g_configPath);
-    g_threadRunning = true;
-    g_configThread = CreateThread(nullptr, 0, configThread, nullptr, 0, nullptr);
 }
 
 // ── HLSL shader ────────────────────────────────────────────────────────────
@@ -230,7 +270,7 @@ float4 PS(VSOut i) : SV_Target {
 }
 )SHADER";
 
-// ── Init graphics pipeline ─────────────────────────────────────────────────
+// ── Graphics pipeline init ─────────────────────────────────────────────────
 static void initGraphics(ID3D11Device* dev) {
     if (!dev || g_ready) return;
     ID3DBlob *vs=nullptr, *ps=nullptr, *err=nullptr;
@@ -346,13 +386,13 @@ static void drawCrosshair(ID3D11DeviceContext* ctx) {
     if(oVS)oVS->Release(); if(oIL)oIL->Release(); if(oVB)oVB->Release();
 }
 
-// ── Hook IDXGISwapChain::Present (vtable index 11) ─────────────────────────
+// ── Present hook (vtable index 11) ─────────────────────────────────────────
 typedef HRESULT (STDMETHODCALLTYPE *fnPresent)(IDXGISwapChain*,UINT,UINT);
 static fnPresent g_origPresent = nullptr;
+static volatile LONG g_presentHooked = 0;
 
 static HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* sc, UINT si, UINT fl) {
     if (sc) {
-        // First call: get D3D11 device via GetDevice and init graphics
         if (!g_device) {
             void* dev = nullptr;
             if (SUCCEEDED(sc->GetDevice(__uuidof(ID3D11Device), &dev)) && dev) {
@@ -372,52 +412,14 @@ static HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* sc, UINT si, UINT f
 }
 
 static void hookSwapChain(void* sc) {
-    if (!sc || g_origPresent) return;
+    if (!sc) return;
+    if (InterlockedCompareExchange(&g_presentHooked, 1, 0) != 0) return;
     void** vt = *(void***)sc;
     g_origPresent = (fnPresent)vt[11];
     vt[11] = (void*)hookPresent;
 }
 
-// ── Load real dxgi.dll (no circular load) ──────────────────────────────────
-typedef HRESULT (WINAPI *fnCreateFactory)(REFIID, void**);
-typedef HRESULT (WINAPI *fnCreateFactory1)(REFIID, void**);
-typedef HRESULT (WINAPI *fnCreateFactory2)(UINT, REFIID, void**);
-typedef HRESULT (WINAPI *fnCreateFactory4)(UINT, REFIID, void**);
-typedef HRESULT (WINAPI *fnGetAdapter1)(UINT, REFIID, void**);
-typedef HRESULT (WINAPI *fnGetAdapter2)(UINT, REFIID, void**);
-typedef HRESULT (WINAPI *fnGetDebug1)(UINT, REFIID, void**);
-
-static fnCreateFactory   g_realCreateFactory = nullptr;
-static fnCreateFactory1  g_realCreateFactory1 = nullptr;
-static fnCreateFactory2  g_realCreateFactory2 = nullptr;
-static fnCreateFactory4  g_realCreateFactory4 = nullptr;
-static fnGetAdapter1     g_realGetAdapter1 = nullptr;
-static fnGetAdapter2     g_realGetAdapter2 = nullptr;
-static fnGetDebug1       g_realGetDebug1 = nullptr;
-
-static void loadReal() {
-    if (g_realDXGI) return;
-    // LOAD_LIBRARY_SEARCH_SYSTEM32 = 0x00000800 (Win10 1607+)
-    // Ensures we get the SYSTEM dxgi.dll, not our own proxy
-    g_realDXGI = LoadLibraryExA("dxgi.dll", NULL, 0x00000800);
-    if (!g_realDXGI) {
-        char sys[MAX_PATH];
-        GetSystemDirectoryA(sys, MAX_PATH);
-        char full[MAX_PATH];
-        snprintf(full, MAX_PATH, "%s\\dxgi.dll", sys);
-        g_realDXGI = LoadLibraryA(full);
-    }
-    if (!g_realDXGI) return;
-    g_realCreateFactory  = (fnCreateFactory)  GetProcAddress(g_realDXGI, "CreateDXGIFactory");
-    g_realCreateFactory1 = (fnCreateFactory1) GetProcAddress(g_realDXGI, "CreateDXGIFactory1");
-    g_realCreateFactory2 = (fnCreateFactory2) GetProcAddress(g_realDXGI, "CreateDXGIFactory2");
-    g_realCreateFactory4 = (fnCreateFactory4) GetProcAddress(g_realDXGI, "CreateDXGIFactory4");
-    g_realGetAdapter1    = (fnGetAdapter1)    GetProcAddress(g_realDXGI, "DXGIGetAdapter1");
-    g_realGetAdapter2    = (fnGetAdapter2)    GetProcAddress(g_realDXGI, "DXGIGetAdapter2");
-    g_realGetDebug1      = (fnGetDebug1)      GetProcAddress(g_realDXGI, "DXGIGetDebugInterface1");
-}
-
-// ── Load real d3d11.dll (no circular load) ─────────────────────────────────
+// ── D3D11 function hooks ───────────────────────────────────────────────────
 typedef HRESULT (WINAPI *fnCreateDevice)(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
     const D3D_FEATURE_LEVEL*, UINT, UINT,
@@ -428,164 +430,13 @@ typedef HRESULT (WINAPI *fnCreateDeviceAndSwapChain)(
     const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**,
     ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
 
-static HMODULE g_realD3D11 = nullptr;
 static fnCreateDevice g_realCreateDevice = nullptr;
 static fnCreateDeviceAndSwapChain g_realCreateDeviceAndSwapChain = nullptr;
 
-static void loadRealD3D11() {
-    if (g_realD3D11) return;
-    g_realD3D11 = LoadLibraryExA("d3d11.dll", NULL, 0x00000800);
-    if (!g_realD3D11) {
-        char sys[MAX_PATH];
-        GetSystemDirectoryA(sys, MAX_PATH);
-        char full[MAX_PATH];
-        snprintf(full, MAX_PATH, "%s\\d3d11.dll", sys);
-        g_realD3D11 = LoadLibraryA(full);
-    }
-    if (!g_realD3D11) return;
-    g_realCreateDevice = (fnCreateDevice)GetProcAddress(g_realD3D11, "D3D11CreateDevice");
-    g_realCreateDeviceAndSwapChain = (fnCreateDeviceAndSwapChain)GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain");
-}
-
-// ── Factory hooks ──────────────────────────────────────────────────────────
-// IDXGIFactory vtable:
-//   0  QueryInterface    1  AddRef             2  Release
-//   3  SetPrivateData    4  SetPrivateDataIF   5  GetPrivateData
-//   6  GetParent         7  IsCurrent          8  GetAdapter
-//   9  CreateSwapChain   10 GetBuffer          11 CreateRenderTarget
-//   12 GetAdapter1       13 CreateSwapChain1   (IDXGIFactory1)
-//   14 CreateSwapChain2  (IDXGIFactory2)
-
-typedef HRESULT (STDMETHODCALLTYPE *fnCreateSC)(void*, void*, void*, void**);
-typedef HRESULT (STDMETHODCALLTYPE *fnCreateSC1)(void*, void*, void*, void*, UINT, void**);
-typedef HRESULT (STDMETHODCALLTYPE *fnCreateSC2)(void*, void*, void*, void*, UINT, void**);
-
-static fnCreateSC  g_origCreateSC = nullptr;
-static fnCreateSC1 g_origCreateSC1 = nullptr;
-static fnCreateSC2 g_origCreateSC2 = nullptr;
-
-static HRESULT STDMETHODCALLTYPE hookCreateSC(void* factory, void* pDevice, void* pDesc, void** ppSC) {
-    HRESULT hr = g_origCreateSC(factory, pDevice, pDesc, ppSC);
-    if (SUCCEEDED(hr) && ppSC && *ppSC) hookSwapChain(*ppSC);
-    return hr;
-}
-
-static HRESULT STDMETHODCALLTYPE hookCreateSC1(void* factory, void* pDevice, void* pDesc, void* pSample, UINT flags, void** ppSC) {
-    HRESULT hr = g_origCreateSC1(factory, pDevice, pDesc, pSample, flags, ppSC);
-    if (SUCCEEDED(hr) && ppSC && *ppSC) hookSwapChain(*ppSC);
-    return hr;
-}
-
-static HRESULT STDMETHODCALLTYPE hookCreateSC2(void* factory, void* pDevice, void* pDesc, void* pSample, UINT flags, void** ppSC) {
-    HRESULT hr = g_origCreateSC2(factory, pDevice, pDesc, pSample, flags, ppSC);
-    if (SUCCEEDED(hr) && ppSC && *ppSC) hookSwapChain(*ppSC);
-    return hr;
-}
-
-static void hookFactory(void* factory, int level) {
-    if (!factory) return;
-    void** vt = *(void***)factory;
-    if (level >= 0 && !g_origCreateSC) {
-        g_origCreateSC = (fnCreateSC)vt[9];
-        vt[9] = (void*)hookCreateSC;
-    }
-    if (level >= 1 && !g_origCreateSC1) {
-        g_origCreateSC1 = (fnCreateSC1)vt[13];
-        vt[13] = (void*)hookCreateSC1;
-    }
-    if (level >= 2 && !g_origCreateSC2) {
-        g_origCreateSC2 = (fnCreateSC2)vt[14];
-        vt[14] = (void*)hookCreateSC2;
-    }
-}
-
-// ── DllMain (minimal: only path setup) ─────────────────────────────────────
-BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_ATTACH) {
-        DisableThreadLibraryCalls(h);
-        char path[MAX_PATH];
-        GetModuleFileNameA(h, path, MAX_PATH);
-        char* s = strrchr(path, '\\');
-        if (s) { *s = 0; strcat_s(path, MAX_PATH, "\\fdzl_crosshair.json"); }
-        strncpy_s(g_configPath, MAX_PATH, path, _TRUNCATE);
-    }
-    if (reason == DLL_PROCESS_DETACH) {
-        g_threadRunning = false;
-        if (g_configThread) {
-            WaitForSingleObject(g_configThread, 2000);
-            CloseHandle(g_configThread);
-            g_configThread = nullptr;
-        }
-    }
-    return TRUE;
-}
-
-// ── Exports ────────────────────────────────────────────────────────────────
-extern "C" {
-
-HRESULT WINAPI CreateDXGIFactory(REFIID riid, void** ppFactory) {
-    loadReal();
-    lazyInit();
-    if (!g_realCreateFactory) return E_FAIL;
-    HRESULT hr = g_realCreateFactory(riid, ppFactory);
-    if (SUCCEEDED(hr) && ppFactory && *ppFactory) hookFactory(*ppFactory, 0);
-    return hr;
-}
-
-HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void** ppFactory) {
-    loadReal();
-    lazyInit();
-    if (!g_realCreateFactory1) return E_FAIL;
-    HRESULT hr = g_realCreateFactory1(riid, ppFactory);
-    if (SUCCEEDED(hr) && ppFactory && *ppFactory) hookFactory(*ppFactory, 1);
-    return hr;
-}
-
-HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID riid, void** ppFactory) {
-    loadReal();
-    lazyInit();
-    if (!g_realCreateFactory2) return E_FAIL;
-    HRESULT hr = g_realCreateFactory2(flags, riid, ppFactory);
-    if (SUCCEEDED(hr) && ppFactory && *ppFactory) hookFactory(*ppFactory, 2);
-    return hr;
-}
-
-HRESULT WINAPI CreateDXGIFactory4(UINT flags, REFIID riid, void** ppFactory) {
-    loadReal();
-    lazyInit();
-    if (!g_realCreateFactory4) return E_FAIL;
-    HRESULT hr = g_realCreateFactory4(flags, riid, ppFactory);
-    if (SUCCEEDED(hr) && ppFactory && *ppFactory) hookFactory(*ppFactory, 2);
-    return hr;
-}
-
-HRESULT WINAPI DXGIGetAdapter1(UINT adapter, REFIID riid, void** ppAdapter) {
-    loadReal();
-    if (!g_realGetAdapter1) return E_FAIL;
-    return g_realGetAdapter1(adapter, riid, ppAdapter);
-}
-
-HRESULT WINAPI DXGIGetAdapter2(UINT adapter, REFIID riid, void** ppAdapter) {
-    loadReal();
-    if (!g_realGetAdapter2) return E_FAIL;
-    return g_realGetAdapter2(adapter, riid, ppAdapter);
-}
-
-HRESULT WINAPI DXGIGetDebugInterface1(UINT flags, REFIID riid, void** ppDebug) {
-    loadReal();
-    if (!g_realGetDebug1) return E_FAIL;
-    return g_realGetDebug1(flags, riid, ppDebug);
-}
-
-// ── D3D11 exports (for d3d11.dll injection) ────────────────────────────────
-
-HRESULT WINAPI D3D11CreateDevice(
+static HRESULT WINAPI hookD3D11CreateDevice(
     IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType, HMODULE software, UINT flags,
     const D3D_FEATURE_LEVEL* featureLevels, UINT featureLevelCount, UINT sdkVersion,
     ID3D11Device** device, D3D_FEATURE_LEVEL* featureLevel, ID3D11DeviceContext** context) {
-    loadRealD3D11();
-    lazyInit();
-    if (!g_realCreateDevice) return E_FAIL;
     HRESULT hr = g_realCreateDevice(adapter, driverType, software, flags,
         featureLevels, featureLevelCount, sdkVersion, device, featureLevel, context);
     if (SUCCEEDED(hr) && device && *device) {
@@ -595,18 +446,14 @@ HRESULT WINAPI D3D11CreateDevice(
             initGraphics(g_device);
         }
     }
-    // Swap chain will be created later via DXGI factory → factory hooks catch it
     return hr;
 }
 
-HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
+static HRESULT WINAPI hookD3D11CreateDeviceAndSwapChain(
     IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType, HMODULE software, UINT flags,
     const D3D_FEATURE_LEVEL* featureLevels, UINT featureLevelCount, UINT sdkVersion,
     const DXGI_SWAP_CHAIN_DESC* swapChainDesc, IDXGISwapChain** createdSwapChain,
     ID3D11Device** device, D3D_FEATURE_LEVEL* featureLevel, ID3D11DeviceContext** context) {
-    loadRealD3D11();
-    lazyInit();
-    if (!g_realCreateDeviceAndSwapChain) return E_FAIL;
     HRESULT hr = g_realCreateDeviceAndSwapChain(adapter, driverType, software, flags,
         featureLevels, featureLevelCount, sdkVersion,
         swapChainDesc, createdSwapChain,
@@ -624,48 +471,174 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
     return hr;
 }
 
-// ── D3D11 forward exports (keep import table happy) ────────────────────────
+// ── DXGI factory hooks ─────────────────────────────────────────────────────
+typedef HRESULT (WINAPI *fnCreateFactory1)(REFIID, void**);
+typedef HRESULT (WINAPI *fnCreateFactory2)(UINT, REFIID, void**);
 
-typedef HRESULT (WINAPI *fnCreateInfoQueue)(void*, UINT, void**);
-typedef void (WINAPI *fnShutdown)();
-typedef HRESULT (WINAPI *fnRegisterDevice)(void*, UINT, UINT*);
-typedef HRESULT (WINAPI *fnRegisterContext)(void*, UINT, UINT*);
+static fnCreateFactory1 g_realCreateFactory1 = nullptr;
+static fnCreateFactory2 g_realCreateFactory2 = nullptr;
 
-static fnCreateInfoQueue g_realCreateInfoQueue = nullptr;
-static fnShutdown g_realShutdown = nullptr;
-static fnRegisterDevice g_realRegisterDevice = nullptr;
-static fnRegisterContext g_realRegisterContext = nullptr;
+// Factory vtable:
+//   9  CreateSwapChain   13 CreateSwapChain1  14 CreateSwapChain2
+typedef HRESULT (STDMETHODCALLTYPE *fnCreateSC)(void*, void*, void*, void**);
+typedef HRESULT (STDMETHODCALLTYPE *fnCreateSC1)(void*, void*, void*, void*, UINT, void**);
+typedef HRESULT (STDMETHODCALLTYPE *fnCreateSC2)(void*, void*, void*, void*, UINT, void**);
 
-static void loadRealD3D11Extras() {
-    if (!g_realD3D11) loadRealD3D11();
-    if (!g_realD3D11) return;
-    g_realCreateInfoQueue = (fnCreateInfoQueue)GetProcAddress(g_realD3D11, "D3D11CreateInfoQueue");
-    g_realShutdown = (fnShutdown)GetProcAddress(g_realD3D11, "D3D11Shutdown");
-    g_realRegisterDevice = (fnRegisterDevice)GetProcAddress(g_realD3D11, "D3D11RegisterMultithreadProtectedDevice");
-    g_realRegisterContext = (fnRegisterContext)GetProcAddress(g_realD3D11, "D3D11RegisterMultithreadProtectedDeviceContext");
+static fnCreateSC  g_origCreateSC = nullptr;
+static fnCreateSC1 g_origCreateSC1 = nullptr;
+static fnCreateSC2 g_origCreateSC2 = nullptr;
+
+static HRESULT STDMETHODCALLTYPE hookCreateSC(void* factory, void* pDevice, void* pDesc, void** ppSC) {
+    HRESULT hr = g_origCreateSC(factory, pDevice, pDesc, ppSC);
+    if (SUCCEEDED(hr) && ppSC && *ppSC) hookSwapChain(*ppSC);
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE hookCreateSC1(void* factory, void* pDevice, void* pDesc, void* pSample, UINT flags, void** ppSC) {
+    HRESULT hr = g_origCreateSC1(factory, pDevice, pDesc, pSample, flags, ppSC);
+    if (SUCCEEDED(hr) && ppSC && *ppSC) hookSwapChain(*ppSC);
+    return hr;
+}
+static HRESULT STDMETHODCALLTYPE hookCreateSC2(void* factory, void* pDevice, void* pDesc, void* pSample, UINT flags, void** ppSC) {
+    HRESULT hr = g_origCreateSC2(factory, pDevice, pDesc, pSample, flags, ppSC);
+    if (SUCCEEDED(hr) && ppSC && *ppSC) hookSwapChain(*ppSC);
+    return hr;
 }
 
-HRESULT WINAPI D3D11CreateInfoQueue(void* pDevice, UINT flags, void** ppQueue) {
-    loadRealD3D11Extras();
-    if (!g_realCreateInfoQueue) return E_FAIL;
-    return g_realCreateInfoQueue(pDevice, flags, ppQueue);
+static void hookFactoryVtable(void* factory) {
+    if (!factory) return;
+    void** vt = *(void***)factory;
+    if (!g_origCreateSC) { g_origCreateSC = (fnCreateSC)vt[9]; vt[9] = (void*)hookCreateSC; }
+    if (!g_origCreateSC1) { g_origCreateSC1 = (fnCreateSC1)vt[13]; vt[13] = (void*)hookCreateSC1; }
+    if (!g_origCreateSC2) { g_origCreateSC2 = (fnCreateSC2)vt[14]; vt[14] = (void*)hookCreateSC2; }
 }
 
-void WINAPI D3D11Shutdown() {
-    loadRealD3D11Extras();
-    if (g_realShutdown) g_realShutdown();
+static HRESULT WINAPI hookCreateDXGIFactory1(REFIID riid, void** ppFactory) {
+    HRESULT hr = g_realCreateFactory1(riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) hookFactoryVtable(*ppFactory);
+    return hr;
 }
 
-HRESULT WINAPI D3D11RegisterMultithreadProtectedDevice(void* device, UINT flags, UINT* pToken) {
-    loadRealD3D11Extras();
-    if (!g_realRegisterDevice) return E_FAIL;
-    return g_realRegisterDevice(device, flags, pToken);
+static HRESULT WINAPI hookCreateDXGIFactory2(UINT flags, REFIID riid, void** ppFactory) {
+    HRESULT hr = g_realCreateFactory2(flags, riid, ppFactory);
+    if (SUCCEEDED(hr) && ppFactory && *ppFactory) hookFactoryVtable(*ppFactory);
+    return hr;
 }
 
-HRESULT WINAPI D3D11RegisterMultithreadProtectedDeviceContext(void* context, UINT flags, UINT* pToken) {
-    loadRealD3D11Extras();
-    if (!g_realRegisterContext) return E_FAIL;
-    return g_realRegisterContext(context, flags, pToken);
+// ── Load real DLLs + install hooks ─────────────────────────────────────────
+static void loadRealDLLs() {
+    // Load real d3d11.dll from System32
+    g_realD3D11 = LoadLibraryExA("d3d11.dll", NULL, 0x00000800);
+    if (!g_realD3D11) {
+        char sys[MAX_PATH]; GetSystemDirectoryA(sys, MAX_PATH);
+        char full[MAX_PATH]; snprintf(full, MAX_PATH, "%s\\d3d11.dll", sys);
+        g_realD3D11 = LoadLibraryA(full);
+    }
+    if (g_realD3D11) {
+        g_realCreateDevice = (fnCreateDevice)GetProcAddress(g_realD3D11, "D3D11CreateDevice");
+        g_realCreateDeviceAndSwapChain = (fnCreateDeviceAndSwapChain)GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain");
+    }
+    // Load real dxgi.dll from System32
+    g_realDXGI = LoadLibraryExA("dxgi.dll", NULL, 0x00000800);
+    if (!g_realDXGI) {
+        char sys[MAX_PATH]; GetSystemDirectoryA(sys, MAX_PATH);
+        char full[MAX_PATH]; snprintf(full, MAX_PATH, "%s\\dxgi.dll", sys);
+        g_realDXGI = LoadLibraryA(full);
+    }
+    if (g_realDXGI) {
+        g_realCreateFactory1 = (fnCreateFactory1)GetProcAddress(g_realDXGI, "CreateDXGIFactory1");
+        g_realCreateFactory2 = (fnCreateFactory2)GetProcAddress(g_realDXGI, "CreateDXGIFactory2");
+    }
 }
 
-} // extern "C"
+static void installAllHooks() {
+    if (g_realCreateDevice && !g_hookCreateDevice.active)
+        installHook(g_hookCreateDevice, (BYTE*)g_realCreateDevice, (BYTE*)hookD3D11CreateDevice);
+    if (g_realCreateDeviceAndSwapChain && !g_hookCreateDeviceSC.active)
+        installHook(g_hookCreateDeviceSC, (BYTE*)g_realCreateDeviceAndSwapChain, (BYTE*)hookD3D11CreateDeviceAndSwapChain);
+    if (g_realCreateFactory1 && !g_hookCreateFactory1.active)
+        installHook(g_hookCreateFactory1, (BYTE*)g_realCreateFactory1, (BYTE*)hookCreateDXGIFactory1);
+    if (g_realCreateFactory2 && !g_hookCreateFactory2.active)
+        installHook(g_hookCreateFactory2, (BYTE*)g_realCreateFactory2, (BYTE*)hookCreateDXGIFactory2);
+}
+
+// ── Init thread ────────────────────────────────────────────────────────────
+static DWORD WINAPI initThread(LPVOID) {
+    // Small delay to let the game's loader settle
+    Sleep(100);
+
+    loadConfig(g_configPath);
+    g_threadRunning = true;
+    g_configThread = CreateThread(nullptr, 0, configThread, nullptr, 0, nullptr);
+
+    loadRealDLLs();
+    installAllHooks();
+
+    // Poll for device/swapchain: the game may have created them before we injected.
+    // Our hooks catch future creations. For existing, we wait up to 15 s.
+    // (In practice, injecting early — as soon as DayZ_x64.exe appears — means
+    //  the game creates its device AFTER our hooks are in place.)
+    for (int i = 0; i < 30; i++) {
+        if (g_device && g_ready && g_presentHooked) break;
+        Sleep(500);
+    }
+
+    // If still no Present hook after 15 s, the game likely created its
+    // swapchain before injection. As a fallback, create our own factory
+    // and device to at least get the graphics pipeline ready; the Present
+    // hook will fire on the next swapchain recreation (resolution change, etc.).
+    if (!g_device && g_realCreateDevice) {
+        D3D_FEATURE_LEVEL level;
+        ID3D11Device* dev = nullptr;
+        ID3D11DeviceContext* ctx = nullptr;
+        if (SUCCEEDED(g_realCreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+                nullptr, 0, D3D11_SDK_VERSION, &dev, &level, &ctx))) {
+            if (!g_device) { g_device = dev; g_context = ctx; initGraphics(dev); }
+            else { dev->Release(); ctx->Release(); }
+        }
+    }
+
+    return 0;
+}
+
+// ── DllMain (minimal) ──────────────────────────────────────────────────────
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(h);
+        char path[MAX_PATH];
+        GetModuleFileNameA(h, path, MAX_PATH);
+        char* s = strrchr(path, '\\');
+        if (s) { *s = 0; strcat_s(path, MAX_PATH, "\\fdzl_crosshair.json"); }
+        strncpy_s(g_configPath, MAX_PATH, path, _TRUNCATE);
+        // Spawn init thread (NOT in DllMain directly — avoid loader lock issues)
+        CreateThread(nullptr, 0, initThread, nullptr, 0, nullptr);
+    }
+    if (reason == DLL_PROCESS_DETACH) {
+        g_threadRunning = false;
+        if (g_configThread) {
+            WaitForSingleObject(g_configThread, 2000);
+            CloseHandle(g_configThread);
+            g_configThread = nullptr;
+        }
+        // Remove inline hooks
+        removeHook(g_hookCreateDevice);
+        removeHook(g_hookCreateDeviceSC);
+        removeHook(g_hookCreateFactory1);
+        removeHook(g_hookCreateFactory2);
+        // Release graphics resources
+        if (g_pixelView) g_pixelView->Release();
+        if (g_pixels) g_pixels->Release();
+        if (g_blend) g_blend->Release();
+        if (g_rs) g_rs->Release();
+        if (g_cb) g_cb->Release();
+        if (g_ps) g_ps->Release();
+        if (g_vs) g_vs->Release();
+        g_ready = false;
+    }
+    return TRUE;
+}
+
+// ── Exports (minimal: injected DLL doesn't need proxy exports) ─────────────
+extern "C" {
+    // Version marker (useful for debugging)
+    DWORD WINAPI FDZLGetVersion() { return 2; }
+}

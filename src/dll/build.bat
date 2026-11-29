@@ -1,5 +1,5 @@
 @echo off
-rem FDZL Crosshair DLL build script
+rem FDZL Crosshair build script (DLL + Injector)
 rem Requires: x86_64-w64-mingw32-g++ (set MINGW or have it in PATH)
 setlocal
 
@@ -21,18 +21,25 @@ if %errorlevel% neq 0 (
 :found
 echo Using compiler: %MINGW%
 
-set SRC=fdzl_crosshair.cpp
-set DEF=fdzl_crosshair.def
-set OUT=..\..\fix\fdzl_crosshair.dll
-
 if not exist ..\..\fix mkdir ..\..\fix
 
-"%MINGW%" -shared -static -O2 -std=gnu++17 -o "%OUT%" "%SRC%" "%DEF%" -ld3d11 -ldxgi -ld3dcompiler -lole32 -luuid
+rem ── Build hook DLL ──
+echo [1/2] Building fdzl_crosshair.dll ...
+"%MINGW%" -shared -static -O2 -std=gnu++17 -o ..\..\fix\fdzl_crosshair.dll fdzl_crosshair.cpp fdzl_crosshair.def -ld3d11 -ldxgi -ld3dcompiler -lole32 -luuid
 if %errorlevel% neq 0 (
-  echo [ERROR] Build failed.
+  echo [ERROR] DLL build failed.
   exit /b 1
 )
+for %%F in (..\..\fix\fdzl_crosshair.dll) do echo       fdzl_crosshair.dll: %%~zF bytes
 
-echo [OK] Built %OUT%
-for %%F in (%OUT%) do echo      Size: %%~zF bytes
+rem ── Build injector ──
+echo [2/2] Building fdzl_inject.exe ...
+"%MINGW%" -O2 -std=gnu++17 -o ..\..\fix\fdzl_inject.exe fdzl_inject.cpp -lkernel32 -lpsapi
+if %errorlevel% neq 0 (
+  echo [ERROR] Injector build failed.
+  exit /b 1
+)
+for %%F in (..\..\fix\fdzl_inject.exe) do echo       fdzl_inject.exe: %%~zF bytes
+
+echo [OK] Build complete.
 endlocal

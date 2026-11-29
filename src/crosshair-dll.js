@@ -73,9 +73,16 @@ function isReshadeDll(bytes) {
   return bytes?.subarray(0, 2).toString() === 'MZ' && bytes.includes('ReShadeVersion\0');
 }
 
+// Hudsight-style: hook DLL + injector live in the game folder under their own names.
+// d3d11.dll / dxgi.dll stay untouched (ReShade can remain in d3d11.dll).
 function dllPaths(directory, resourcesPath) {
   return {
     source: path.join(resourcesPath, 'fix', 'fdzl_crosshair.dll'),
+    injectorSource: path.join(resourcesPath, 'fix', 'fdzl_inject.exe'),
+    gameDll: path.join(directory, 'fdzl_crosshair.dll'),
+    gameInjector: path.join(directory, 'fdzl_inject.exe'),
+    json: path.join(directory, 'fdzl_crosshair.json'),
+    // Old paths for migration (d3d11.dll / dxgi.dll / backup)
     d3d: path.join(directory, 'd3d11.dll'),
     dxgi: path.join(directory, 'dxgi.dll'),
     backup: path.join(directory, 'fdzl-reshade-backup.dll'),
@@ -92,7 +99,6 @@ async function copyVerified(file, target, expected) {
   try {
     await copyFile(file, temporary, COPYFILE_EXCL);
     if (!(await readDll(temporary))?.equals(expected)) throw new Error('Не удалось проверить копию DLL: ' + target);
-    // Make the verified copy visible in one operation, without replacing a file at its destination.
     await link(temporary, target);
   } finally {
     await rm(temporary, { force: true }).catch(() => {});
@@ -106,13 +112,28 @@ async function moveReshadeDll(file, target, expected) {
 
 async function removeDllCrosshair(directory, resourcesPath, reshadeFix) {
   if (!directory) return;
-  const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
-  const [owned, d3dBytes, dxgiBytes, saved] = await Promise.all([readDll(source), readDll(d3d), readDll(dxgi), readDll(backup)]);
+  const { source, gameDll, gameInjector, json, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
+  const [owned, gameDllBytes, d3dBytes, dxgiBytes, saved] = await Promise.all([
+    readDll(source), readDll(gameDll), readDll(d3d), readDll(dxgi), readDll(backup),
+  ]);
+
+  let hadFiles = false;
+
+  // Remove injected DLL + injector from game folder
+  if (gameDllBytes && (owned?.equals(gameDllBytes) || isIncompatibleHook(gameDllBytes))) {
+    await rm(gameDll, { force: true });
+    hadFiles = true;
+  }
+  if (await readDll(gameInjector)) {
+    await rm(gameInjector, { force: true });
+    hadFiles = true;
+  }
+
+  // Migration: clean up old hook from d3d11.dll / dxgi.dll
   const hasHook = Boolean(d3dBytes && (owned?.equals(d3dBytes) || isIncompatibleHook(d3dBytes)));
   const hasHookInDxgi = Boolean(dxgiBytes && (owned?.equals(dxgiBytes) || isIncompatibleHook(dxgiBytes)));
   if (saved) {
     if (saved.subarray(0, 2).toString() !== 'MZ') throw new Error('Резервный файл не распознан: ' + backup);
-    // Restore backup into d3d11.dll (our hook's home)
     let targetBytes = await readDll(d3d);
     if (targetBytes && !targetBytes.equals(saved) && !(hasHook && owned?.equals(targetBytes))) {
       throw new Error('Не удалось вернуть ReShade: файл ' + d3d + ' уже занят. Резервная копия: ' + backup);
@@ -122,39 +143,49 @@ async function removeDllCrosshair(directory, resourcesPath, reshadeFix) {
     await copyVerified(backup, d3d, saved);
     if (!(await readDll(d3d))?.equals(saved)) throw new Error('Не удалось проверить восстановленный ReShade: ' + d3d);
     await removeMatching(backup, saved);
+    hadFiles = true;
   } else if (hasHook) {
     await removeMatching(d3d, d3dBytes);
+    hadFiles = true;
   }
-  // Migration: clean up old DXGI-only hook from dxgi.dll
   if (hasHookInDxgi) await removeMatching(dxgi, dxgiBytes);
-  if (hasHook || hasHookInDxgi) await rm(path.join(directory, 'fdzl_crosshair.json'), { force: true });
+  if (hadFiles || hasHook || hasHookInDxgi) await rm(json, { force: true });
 }
 
 async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, options) {
-  const { source, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
-  const [hook, d3dBytes, dxgiBytes] = await Promise.all([readDll(source), readDll(d3d), readDll(dxgi)]);
+  const { source, injectorSource, gameDll, gameInjector, json, d3d, dxgi, backup } = dllPaths(directory, resourcesPath);
+  const [hook, inj, d3dBytes, dxgiBytes] = await Promise.all([
+    readDll(source), readDll(injectorSource), readDll(d3d), readDll(dxgi),
+  ]);
   if (!hook) throw new Error('DLL прицела FDZL отсутствует в сборке.');
+  if (!inj) throw new Error('Инжектор FDZL отсутствует в сборке.');
   if (isIncompatibleHook(hook)) {
     const error = new Error('В этой сборке DLL прицела D3D несовместима с DayZ.');
     error.code = 'FDZL_D3D_UNSUPPORTED';
     throw error;
   }
-  // Hudsight-style: our hook lives in d3d11.dll, ReShade (if any) moves to dxgi.dll
-  const isOurHook = d3dBytes && hook.equals(d3dBytes);
-  if (d3dBytes && isReshadeDll(d3dBytes) && dxgiBytes && isReshadeDll(dxgiBytes))
-    throw new Error('Найдены две DLL ReShade. Оба файла сохранены.');
   try {
-    // Back up whatever is in d3d11.dll (ReShade, original, or stale hook)
-    if (d3dBytes && !isOurHook) {
-      await rm(backup, { force: true }).catch(() => {});
-      await moveReshadeDll(d3d, backup, d3dBytes);
+    // Migration: clean up old hook from d3d11.dll / dxgi.dll
+    const hasHook = Boolean(d3dBytes && (hook.equals(d3dBytes) || isIncompatibleHook(d3dBytes)));
+    const hasHookInDxgi = Boolean(dxgiBytes && (hook.equals(dxgiBytes) || isIncompatibleHook(dxgiBytes)));
+    if (hasHook) {
+      const saved = await readDll(backup);
+      if (saved && saved.subarray(0, 2).toString() === 'MZ' && !saved.equals(d3dBytes)) {
+        await removeMatching(d3d, d3dBytes);
+        await rm(d3d, { force: true });
+        await copyVerified(backup, d3d, saved);
+        await removeMatching(backup, saved);
+      } else {
+        await removeMatching(d3d, d3dBytes);
+      }
     }
-    if (isOurHook) await removeMatching(d3d, d3dBytes);
-    await copyVerified(source, d3d, hook);
-    // Migration: remove old DXGI-only hook from dxgi.dll
-    if (dxgiBytes && (hook.equals(dxgiBytes) || isIncompatibleHook(dxgiBytes))) {
-      await removeMatching(dxgi, dxgiBytes);
-    }
+    if (hasHookInDxgi) await removeMatching(dxgi, dxgiBytes);
+
+    // Place injection files in game folder
+    await rm(gameDll, { force: true }).catch(() => {});
+    await copyVerified(source, gameDll, hook);
+    await rm(gameInjector, { force: true }).catch(() => {});
+    await copyVerified(injectorSource, gameInjector, inj);
     await writeDllJson(directory, design, options);
   } catch (error) {
     try { await removeDllCrosshair(directory, resourcesPath, reshadeFix); }
@@ -164,4 +195,4 @@ async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, o
 }
 
 module.exports = { designToConfig, buildDllJson, writeDllJson, readDll, isReshadeDll,
-  moveReshadeDll, writeDllCrosshair, removeDllCrosshair, incompatibleHooks };
+  moveReshadeDll, writeDllCrosshair, removeDllCrosshair, incompatibleHooks, dllPaths };
