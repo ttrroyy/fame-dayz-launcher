@@ -286,8 +286,8 @@ async function reshadeState(dir) {
   const [d3d, dxgi, backup] = await Promise.all(['d3d11.dll', 'dxgi.dll', 'fdzl-reshade-backup.dll']
     .map(name => readDll(path.join(target, name))));
   if (isReshadeDll(backup)) return launchOptions.reshadeFix ? 'enabled' : 'disabled';
+  if (isReshadeDll(dxgi)) return 'enabled';
   if (isReshadeDll(d3d)) return 'enabled';
-  if (isReshadeDll(dxgi)) return 'disabled';
   return 'none';
 }
 
@@ -300,11 +300,12 @@ async function applyReshadeFix(enabled, signal) {
     const backup = await readDll(path.join(gameDirectory, 'fdzl-reshade-backup.dll'));
     if (backup) return;
     const [d3dBytes, dxgiBytes] = await Promise.all([readDll(d3d), readDll(dxgi)]);
-    const original = enabled ? dxgiBytes : d3dBytes;
+    // Hook lives in d3d11.dll: ON → park ReShade in dxgi.dll, OFF → restore ReShade to d3d11.dll
+    const original = enabled ? d3dBytes : dxgiBytes;
     if (!isReshadeDll(original)) return;
-    const target = enabled ? d3d : dxgi;
-    if (enabled ? d3dBytes : dxgiBytes) throw new Error('Не удалось переименовать ReShade: файл ' + target + ' уже занят.');
-    await moveReshadeDll(enabled ? dxgi : d3d, target, original);
+    const target = enabled ? dxgi : d3d;
+    if (enabled ? dxgiBytes : d3dBytes) throw new Error('Не удалось переименовать ReShade: файл ' + target + ' уже занят.');
+    await moveReshadeDll(enabled ? d3d : dxgi, target, original);
   });
   if (enabled) await restoreShaders(gameDirectory, path.join(crosshairResources(), 'fix', 'Shaders.zip'), signal);
 }
@@ -437,70 +438,49 @@ async function startGame(server, modIds, password, signal) {
   if (await dayzIsRunning()) throw new Error('DayZ уже запущена.');
   if (await dayzIsRunning(true)) throw new Error('DayZ уже запускается.');
   signal.throwIfAborted();
-  const launchCrosshair = crosshair;
+  // ── Hudsight-style: clean folder → crosshair → spawn DayZ_BE.exe ──
   const crosshairEnabled = launchOptions.crosshairEnabled;
-  const reshadeFix = launchOptions.reshadeFix;
-  const repairBattleye = launchOptions.repairBattleye;
-  signal.throwIfAborted();
-  gameCrosshair = crosshairSession(launchCrosshair, crosshairEnabled);
+  const useDll = crosshairEnabled && crosshair.mode === 'dll';
+  const useReshade = crosshairEnabled && crosshair.mode === 'reshade';
+
+  gameCrosshair = crosshairSession(crosshair, crosshairEnabled);
   configureOverlay();
   redrawOverlay();
+
+  // 1. Clean up leftover DLLs / json from previous sessions
   launchProgress('checkingReshadeFiles');
-  await queueCrosshairDll(() => removeDllCrosshair(directory, crosshairResources(), reshadeFix));
+  await queueCrosshairDll(() => removeDllCrosshair(directory, crosshairResources(), launchOptions.reshadeFix));
+  if (!useReshade) await removeReshadeCrosshair(directory).catch(() => {});
   signal.throwIfAborted();
-  if (repairBattleye) {
-    launchProgress('repairingBattleye');
-    const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..');
-    await restoreBattleye(directory, path.join(resources, 'fix', 'BattlEye.zip'), signal, async () => {
-      if (await dayzIsRunning() || await dayzIsRunning(true)) throw new Error('DayZ уже запущена.');
-    });
-    launchProgress('battleyeRestored');
+
+  // 2. Optional: ReShade fix (rename d3d11↔dxgi + shaders)
+  if (launchOptions.reshadeFix) {
+    launchProgress('reshadeFixing');
+    await applyReshadeFix(true, signal);
+    launchProgress('reshadeFixed');
   }
-  if (repairBattleye) {
-    if (reshadeFix) launchProgress('reshadeFixing');
-    await applyReshadeFix(reshadeFix, signal);
-    if (reshadeFix) launchProgress('reshadeFixed');
+  signal.throwIfAborted();
+
+  // 3. Set up crosshair if enabled
+  if (useDll) {
+    launchProgress('preparingD3dCrosshair');
+    await queueCrosshairDll(() => writeDllCrosshair(directory, legacyGeometry(crosshair),
+      crosshairResources(), launchOptions.reshadeFix));
+  } else if (useReshade) {
+    await writeReshadeCrosshair(directory, shaderGeometry(crosshair), true)
+      .catch(error => launchProgress('reshadeRestoreFailed', error.message));
   }
-  await writeSelectedShader(launchCrosshair, crosshairEnabled).catch(error => launchProgress('reshadeRestoreFailed', error.message));
-  const hotkey = launchOptions.reshadeHotkey;
-  if (Number.isInteger(hotkey) && hotkey >= 8 && hotkey <= 254) {
-    signal.throwIfAborted();
-    launchProgress('applyingReshadeHotkey');
-    await writeHotkey(directory, hotkey);
-  }
-  const video = launchOptions.video;
-  let restoreConfig;
-  let windowMode;
-  if (video?.enabled) {
-    launchProgress('preparingGameVideo');
-    const mode = desktop.resolveMode(video.size);
-    restoreConfig = await prepareGameVideo(path.join(app.getPath('documents'), 'DayZ', 'DayZ.cfg'), video.output, mode);
-    try {
-      signal.throwIfAborted();
-      if (video.output === 'windowed') {
-        displayRestore = desktop.switchMode(mode);
-        windowMode = mode;
-      }
-    } catch (error) {
-      await restoreConfig();
-      throw error;
-    }
-  }
+  signal.throwIfAborted();
+
+  // 4. Launch: spawn DayZ_BE.exe, wait for DayZ_x64.exe
   try {
-    if (crosshairEnabled && launchCrosshair.mode === 'dll') {
-      signal.throwIfAborted();
-      launchProgress('preparingD3dCrosshair');
-      await queueCrosshairDll(() => writeDllCrosshair(directory, legacyGeometry(launchCrosshair),
-        crosshairResources(), reshadeFix));
-    }
     await openGame(server, modPaths, password, signal);
     signal.throwIfAborted();
     launchProgress('dayzStarted');
-    monitorGame(windowMode);
+    monitorGame();
     if (launchOptions.trayOnLaunch && !window.isDestroyed()) hideInTray();
   } catch (error) {
     restoreDisplay();
-    await restoreConfig?.();
     throw error;
   }
 }
@@ -543,7 +523,7 @@ async function openGame(server, modPaths, password, signal) {
       throw new Error('DayZ не запустилась. Проверьте BattlEye и файлы игры.');
     }
     signal.throwIfAborted();
-    if (launchOptions.repairBattleye && Date.now() - startedAt > 1500 && desktop.dismissBattleyeDialog()) {
+    if (Date.now() - startedAt > 1500 && desktop.dismissBattleyeDialog()) {
       launchProgress('battleyeConfirmed');
     }
     await sleep(250, undefined, { signal });

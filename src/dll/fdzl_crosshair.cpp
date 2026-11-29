@@ -417,6 +417,36 @@ static void loadReal() {
     g_realGetDebug1      = (fnGetDebug1)      GetProcAddress(g_realDXGI, "DXGIGetDebugInterface1");
 }
 
+// ── Load real d3d11.dll (no circular load) ─────────────────────────────────
+typedef HRESULT (WINAPI *fnCreateDevice)(
+    IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
+    const D3D_FEATURE_LEVEL*, UINT, UINT,
+    ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+typedef HRESULT (WINAPI *fnCreateDeviceAndSwapChain)(
+    IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
+    const D3D_FEATURE_LEVEL*, UINT, UINT,
+    const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**,
+    ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+
+static HMODULE g_realD3D11 = nullptr;
+static fnCreateDevice g_realCreateDevice = nullptr;
+static fnCreateDeviceAndSwapChain g_realCreateDeviceAndSwapChain = nullptr;
+
+static void loadRealD3D11() {
+    if (g_realD3D11) return;
+    g_realD3D11 = LoadLibraryExA("d3d11.dll", NULL, 0x00000800);
+    if (!g_realD3D11) {
+        char sys[MAX_PATH];
+        GetSystemDirectoryA(sys, MAX_PATH);
+        char full[MAX_PATH];
+        snprintf(full, MAX_PATH, "%s\\d3d11.dll", sys);
+        g_realD3D11 = LoadLibraryA(full);
+    }
+    if (!g_realD3D11) return;
+    g_realCreateDevice = (fnCreateDevice)GetProcAddress(g_realD3D11, "D3D11CreateDevice");
+    g_realCreateDeviceAndSwapChain = (fnCreateDeviceAndSwapChain)GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain");
+}
+
 // ── Factory hooks ──────────────────────────────────────────────────────────
 // IDXGIFactory vtable:
 //   0  QueryInterface    1  AddRef             2  Release
@@ -545,6 +575,97 @@ HRESULT WINAPI DXGIGetDebugInterface1(UINT flags, REFIID riid, void** ppDebug) {
     loadReal();
     if (!g_realGetDebug1) return E_FAIL;
     return g_realGetDebug1(flags, riid, ppDebug);
+}
+
+// ── D3D11 exports (for d3d11.dll injection) ────────────────────────────────
+
+HRESULT WINAPI D3D11CreateDevice(
+    IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType, HMODULE software, UINT flags,
+    const D3D_FEATURE_LEVEL* featureLevels, UINT featureLevelCount, UINT sdkVersion,
+    ID3D11Device** device, D3D_FEATURE_LEVEL* featureLevel, ID3D11DeviceContext** context) {
+    loadRealD3D11();
+    lazyInit();
+    if (!g_realCreateDevice) return E_FAIL;
+    HRESULT hr = g_realCreateDevice(adapter, driverType, software, flags,
+        featureLevels, featureLevelCount, sdkVersion, device, featureLevel, context);
+    if (SUCCEEDED(hr) && device && *device) {
+        if (!g_device) {
+            g_device = *device;
+            g_device->GetImmediateContext(&g_context);
+            initGraphics(g_device);
+        }
+    }
+    // Swap chain will be created later via DXGI factory → factory hooks catch it
+    return hr;
+}
+
+HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
+    IDXGIAdapter* adapter, D3D_DRIVER_TYPE driverType, HMODULE software, UINT flags,
+    const D3D_FEATURE_LEVEL* featureLevels, UINT featureLevelCount, UINT sdkVersion,
+    const DXGI_SWAP_CHAIN_DESC* swapChainDesc, IDXGISwapChain** createdSwapChain,
+    ID3D11Device** device, D3D_FEATURE_LEVEL* featureLevel, ID3D11DeviceContext** context) {
+    loadRealD3D11();
+    lazyInit();
+    if (!g_realCreateDeviceAndSwapChain) return E_FAIL;
+    HRESULT hr = g_realCreateDeviceAndSwapChain(adapter, driverType, software, flags,
+        featureLevels, featureLevelCount, sdkVersion,
+        swapChainDesc, createdSwapChain,
+        device, featureLevel, context);
+    if (SUCCEEDED(hr)) {
+        if (device && *device && !g_device) {
+            g_device = *device;
+            g_device->GetImmediateContext(&g_context);
+            initGraphics(g_device);
+        }
+        if (createdSwapChain && *createdSwapChain) {
+            hookSwapChain(*createdSwapChain);
+        }
+    }
+    return hr;
+}
+
+// ── D3D11 forward exports (keep import table happy) ────────────────────────
+
+typedef HRESULT (WINAPI *fnCreateInfoQueue)(void*, UINT, void**);
+typedef void (WINAPI *fnShutdown)();
+typedef HRESULT (WINAPI *fnRegisterDevice)(void*, UINT, UINT*);
+typedef HRESULT (WINAPI *fnRegisterContext)(void*, UINT, UINT*);
+
+static fnCreateInfoQueue g_realCreateInfoQueue = nullptr;
+static fnShutdown g_realShutdown = nullptr;
+static fnRegisterDevice g_realRegisterDevice = nullptr;
+static fnRegisterContext g_realRegisterContext = nullptr;
+
+static void loadRealD3D11Extras() {
+    if (!g_realD3D11) loadRealD3D11();
+    if (!g_realD3D11) return;
+    g_realCreateInfoQueue = (fnCreateInfoQueue)GetProcAddress(g_realD3D11, "D3D11CreateInfoQueue");
+    g_realShutdown = (fnShutdown)GetProcAddress(g_realD3D11, "D3D11Shutdown");
+    g_realRegisterDevice = (fnRegisterDevice)GetProcAddress(g_realD3D11, "D3D11RegisterMultithreadProtectedDevice");
+    g_realRegisterContext = (fnRegisterContext)GetProcAddress(g_realD3D11, "D3D11RegisterMultithreadProtectedDeviceContext");
+}
+
+HRESULT WINAPI D3D11CreateInfoQueue(void* pDevice, UINT flags, void** ppQueue) {
+    loadRealD3D11Extras();
+    if (!g_realCreateInfoQueue) return E_FAIL;
+    return g_realCreateInfoQueue(pDevice, flags, ppQueue);
+}
+
+void WINAPI D3D11Shutdown() {
+    loadRealD3D11Extras();
+    if (g_realShutdown) g_realShutdown();
+}
+
+HRESULT WINAPI D3D11RegisterMultithreadProtectedDevice(void* device, UINT flags, UINT* pToken) {
+    loadRealD3D11Extras();
+    if (!g_realRegisterDevice) return E_FAIL;
+    return g_realRegisterDevice(device, flags, pToken);
+}
+
+HRESULT WINAPI D3D11RegisterMultithreadProtectedDeviceContext(void* context, UINT flags, UINT* pToken) {
+    loadRealD3D11Extras();
+    if (!g_realRegisterContext) return E_FAIL;
+    return g_realRegisterContext(context, flags, pToken);
 }
 
 } // extern "C"
