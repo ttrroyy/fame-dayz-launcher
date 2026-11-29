@@ -98,7 +98,10 @@ test('startup recovery keeps the backup if the restoration path was replaced', a
   await assert.rejects(f.restore(true), /уже занят/u);
   assert.deepEqual(await f.get('d3d11.dll'), foreign);
   assert.deepEqual(await f.get('fdzl-reshade-backup.dll'), reshade);
-  await assert.rejects(f.install(true), /занят другой программой/u);
+  // Hudsight-style: foreign DLL is backed up, hook installed on top
+  await f.install(true);
+  assert.deepEqual(await f.get('d3d11.dll'), hook);
+  assert.deepEqual(await f.get('fdzl-reshade-backup.dll'), foreign);
 });
 
 test('a failed D3D setup restores the parked ReShade bytes', async t => {

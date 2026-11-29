@@ -107,7 +107,7 @@ async function removeDllCrosshair(directory, resourcesPath, reshadeFix) {
   const [owned, d3dBytes, saved] = await Promise.all([readDll(source), readDll(d3d), readDll(backup)]);
   const hasHook = Boolean(d3dBytes && (owned?.equals(d3dBytes) || isIncompatibleHook(d3dBytes)));
   if (saved) {
-    if (!isReshadeDll(saved)) throw new Error('Резервный файл ReShade не распознан: ' + backup);
+    if (saved.subarray(0, 2).toString() !== 'MZ') throw new Error('Резервный файл не распознан: ' + backup);
     const target = reshadeFix ? d3d : dxgi;
     const targetBytes = reshadeFix ? d3dBytes : await readDll(dxgi);
     if (targetBytes && !(reshadeFix && hasHook) && !targetBytes.equals(saved)) {
@@ -134,13 +134,17 @@ async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, o
     error.code = 'FDZL_D3D_UNSUPPORTED';
     throw error;
   }
-  if (d3dBytes && !isReshadeDll(d3dBytes)) throw new Error('d3d11.dll занят другой программой.');
+  // Hudsight-style: back up whatever is in d3d11.dll and drop our hook
+  const isOurHook = d3dBytes && hook.equals(d3dBytes);
   if (d3dBytes && isReshadeDll(dxgiBytes)) throw new Error('Найдены две DLL ReShade. Оба файла сохранены.');
-  const original = d3dBytes ? d3d : isReshadeDll(dxgiBytes) ? dxgi : null;
   try {
-    if (original) {
-      const bytes = d3dBytes || dxgiBytes;
-      await moveReshadeDll(original, backup, bytes);
+    if (d3dBytes && isOurHook) {
+      await removeMatching(d3d, d3dBytes);
+    } else if (d3dBytes) {
+      await rm(backup, { force: true }).catch(() => {});
+      await moveReshadeDll(d3d, backup, d3dBytes);
+    } else if (isReshadeDll(dxgiBytes)) {
+      await moveReshadeDll(dxgi, backup, dxgiBytes);
     }
     await copyVerified(source, d3d, hook);
     await writeDllJson(directory, design, options);
