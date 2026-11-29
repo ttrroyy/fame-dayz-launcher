@@ -1176,7 +1176,7 @@ function paintCrosshair() {
   const { shape, outline, linkAxes, imagePreset, layers } = crosshairDesign;
   label('crosshair-size-label', tr(shape === 'chevron' ? 'crosshairWidth' : shape !== 'cross' ? 'crosshairDiameter' :
     linkAxes ? 'crosshairArmLength' : 'crosshairVerticalSize'));
-  $('crosshair-edit-shape').disabled = crosshairDesign.mode === 'dll';
+  $('crosshair-edit-shape').disabled = false;
   for (const group of crosshairGroups) {
     group.hidden = Boolean(imagePreset || layers) || group.hasAttribute('data-crosshair-cross') && shape !== 'cross' ||
       group.hasAttribute('data-crosshair-stroke') && shape === 'dot' ||

@@ -152,4 +152,4 @@ async function writeDllCrosshair(directory, design, resourcesPath, reshadeFix, o
 }
 
 module.exports = { designToConfig, buildDllJson, writeDllJson, readDll, isReshadeDll,
-  moveReshadeDll, writeDllCrosshair, removeDllCrosshair };
+  moveReshadeDll, writeDllCrosshair, removeDllCrosshair, incompatibleHooks };

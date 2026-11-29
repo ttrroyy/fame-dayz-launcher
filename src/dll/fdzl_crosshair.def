@@ -4,3 +4,12 @@ EXPORTS
     D3D11CreateDeviceAndSwapChain
     D3D11CreateDeviceAndSwapChain1
     D3D11CreateDeviceAndSwapChain2
+    D3D11CreateDeviceAndSwapChain3
+    D3D11CreateInfoQueue
+    D3D11SerializeState
+    D3D11DeSerializeState
+    D3D11IsSupported
+    D3D11CreateDeviceInfo
+    D3D11Is11On12Supported
+    D3D11EnableStandardMultisampleQualityLevels
+    D3D11GetMultisampleQualityLevels

@@ -380,10 +380,33 @@ typedef HRESULT (WINAPI *fnCreateDevSC2)(IDXGIAdapter1*,D3D_DRIVER_TYPE,HMODULE,
     const D3D_FEATURE_LEVEL*,UINT,UINT,const DXGI_SWAP_CHAIN_DESC1*,
     const DXGI_SAMPLE_DESC*,UINT,IDXGIAdapter1**,ID3D11Device**,
     D3D_FEATURE_LEVEL*,ID3D11DeviceContext**,IDXGISwapChain2**);
+typedef HRESULT (WINAPI *fnCreateDevSC3)(IDXGIAdapter1*,D3D_DRIVER_TYPE,HMODULE,UINT,
+    const D3D_FEATURE_LEVEL*,UINT,UINT,const DXGI_SWAP_CHAIN_DESC1*,
+    const DXGI_SAMPLE_DESC*,UINT,IDXGIAdapter1**,ID3D11Device**,
+    D3D_FEATURE_LEVEL*,ID3D11DeviceContext**,IDXGISwapChain**);
+typedef HRESULT (WINAPI *fnCreateInfoQueue)(ID3D11InfoQueue**);
+typedef HRESULT (WINAPI *fnSerializeState)(ID3D11DeviceContext*,void**,UINT*);
+typedef HRESULT (WINAPI *fnDeSerializeState)(ID3D11Device*,void*,UINT,void**);
+typedef HRESULT (WINAPI *fnIsSupported)(UINT);
+typedef HRESULT (WINAPI *fnCreateDeviceInfo)(IDXGIAdapter*,D3D_DRIVER_TYPE,
+    HMODULE,UINT,const D3D_FEATURE_LEVEL*,UINT,UINT,UINT,UINT,UINT,
+    UINT,UINT,UINT,UINT,UINT,UINT,UINT,UINT,UINT,UINT,UINT,UINT);
+typedef HRESULT (WINAPI *fnIs11On12)(UINT*);
+typedef HRESULT (WINAPI *fnEnableMSQL)(UINT);
+typedef HRESULT (WINAPI *fnGetMSQL)(UINT,UINT*);
 static fnCreateDev    g_realCreateDev = nullptr;
 static fnCreateDevSC  g_realCreateDevSC = nullptr;
 static fnCreateDevSC1 g_realCreateDevSC1 = nullptr;
 static fnCreateDevSC2 g_realCreateDevSC2 = nullptr;
+static fnCreateDevSC3 g_realCreateDevSC3 = nullptr;
+static fnCreateInfoQueue g_realCreateInfoQueue = nullptr;
+static fnSerializeState g_realSerializeState = nullptr;
+static fnDeSerializeState g_realDeSerializeState = nullptr;
+static fnIsSupported g_realIsSupported = nullptr;
+static fnCreateDeviceInfo g_realCreateDeviceInfo = nullptr;
+static fnIs11On12 g_realIs11On12 = nullptr;
+static fnEnableMSQL g_realEnableMSQL = nullptr;
+static fnGetMSQL g_realGetMSQL = nullptr;
 
 static void loadReal() {
     if (g_realD3D11) return;
@@ -395,6 +418,15 @@ static void loadReal() {
     g_realCreateDevSC  = (fnCreateDevSC)  GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain");
     g_realCreateDevSC1 = (fnCreateDevSC1) GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain1");
     g_realCreateDevSC2 = (fnCreateDevSC2) GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain2");
+    g_realCreateDevSC3 = (fnCreateDevSC3) GetProcAddress(g_realD3D11, "D3D11CreateDeviceAndSwapChain3");
+    g_realCreateInfoQueue = (fnCreateInfoQueue) GetProcAddress(g_realD3D11, "D3D11CreateInfoQueue");
+    g_realSerializeState = (fnSerializeState) GetProcAddress(g_realD3D11, "D3D11SerializeState");
+    g_realDeSerializeState = (fnDeSerializeState) GetProcAddress(g_realD3D11, "D3D11DeSerializeState");
+    g_realIsSupported = (fnIsSupported) GetProcAddress(g_realD3D11, "D3D11IsSupported");
+    g_realCreateDeviceInfo = (fnCreateDeviceInfo) GetProcAddress(g_realD3D11, "D3D11CreateDeviceInfo");
+    g_realIs11On12 = (fnIs11On12) GetProcAddress(g_realD3D11, "D3D11Is11On12Supported");
+    g_realEnableMSQL = (fnEnableMSQL) GetProcAddress(g_realD3D11, "D3D11EnableStandardMultisampleQualityLevels");
+    g_realGetMSQL = (fnGetMSQL) GetProcAddress(g_realD3D11, "D3D11GetMultisampleQualityLevels");
 }
 
 // ── DllMain ────────────────────────────────────────────────────────────────
@@ -483,7 +515,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain1(
         g_device = *ppDevice;
         g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
         if (!g_context) g_device->GetImmediateContext(&g_context);
-        initGraphics(g_device, g_context);
+        initGraphics(g_device);
         if (ppSC && *ppSC) hookSwapChain(*ppSC);
     }
     return hr;
@@ -507,10 +539,102 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain2(
         g_device = *ppDevice;
         g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
         if (!g_context) g_device->GetImmediateContext(&g_context);
-        initGraphics(g_device, g_context);
+        initGraphics(g_device);
         if (ppSC && *ppSC) hookSwapChain(*ppSC);
     }
     return hr;
+}
+
+HRESULT WINAPI D3D11CreateDeviceAndSwapChain3(
+    IDXGIAdapter1* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE SoftwareDevice,
+    UINT Flags, const D3D_FEATURE_LEVEL* pLevels, UINT LevelCount,
+    UINT SDKVersion, const DXGI_SWAP_CHAIN_DESC1* pSCDesc,
+    const DXGI_SAMPLE_DESC* pSampleDesc, UINT SwapChainFlags,
+    IDXGIAdapter1** ppAdapter, ID3D11Device** ppDevice,
+    D3D_FEATURE_LEVEL* pLevel, ID3D11DeviceContext** ppCtx,
+    IDXGISwapChain** ppSC)
+{
+    loadReal();
+    if (!g_realCreateDevSC3) return E_FAIL;
+    HRESULT hr = g_realCreateDevSC3(pAdapter,DriverType,SoftwareDevice,Flags,
+        pLevels,LevelCount,SDKVersion,pSCDesc,pSampleDesc,SwapChainFlags,
+        ppAdapter,ppDevice,pLevel,ppCtx,ppSC);
+    if (SUCCEEDED(hr) && ppDevice && *ppDevice) {
+        g_device = *ppDevice;
+        g_context = (ppCtx && *ppCtx) ? *ppCtx : nullptr;
+        if (!g_context) g_device->GetImmediateContext(&g_context);
+        initGraphics(g_device);
+        if (ppSC && *ppSC) hookSwapChain(*ppSC);
+    }
+    return hr;
+}
+
+HRESULT WINAPI D3D11CreateInfoQueue(ID3D11InfoQueue** ppQueue)
+{
+    loadReal();
+    if (!g_realCreateInfoQueue) return E_FAIL;
+    return g_realCreateInfoQueue(ppQueue);
+}
+
+HRESULT WINAPI D3D11SerializeState(ID3D11DeviceContext* pContext, void** ppBlobs, UINT* pNumElements)
+{
+    loadReal();
+    if (!g_realSerializeState) return E_FAIL;
+    return g_realSerializeState(pContext, ppBlobs, pNumElements);
+}
+
+HRESULT WINAPI D3D11DeSerializeState(ID3D11Device* pDevice, void* pBlob, UINT NumElements, void** ppObjects)
+{
+    loadReal();
+    if (!g_realDeSerializeState) return E_FAIL;
+    return g_realDeSerializeState(pDevice, pBlob, NumElements, ppObjects);
+}
+
+HRESULT WINAPI D3D11IsSupported(UINT Feature)
+{
+    loadReal();
+    if (!g_realIsSupported) return E_FAIL;
+    return g_realIsSupported(Feature);
+}
+
+HRESULT WINAPI D3D11CreateDeviceInfo(
+    IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE SoftwareDevice,
+    UINT Flags, const D3D_FEATURE_LEVEL* pLevel, UINT LevelCount,
+    UINT SDKVersion, UINT CreateDeviceFlags, UINT SwapChainFlags,
+    UINT BufferCount, UINT BufferWidth, UINT BufferHeight,
+    DXGI_FORMAT BufferFormat, UINT SampleCount, UINT Quality,
+    UINT OutputWidth, UINT OutputHeight, DXGI_FORMAT OutputFormat,
+    UINT RefreshRateNumerator, UINT RefreshRateDenominator,
+    UINT SyncInterval, UINT BufferUsage)
+{
+    loadReal();
+    if (!g_realCreateDeviceInfo) return E_FAIL;
+    return g_realCreateDeviceInfo(pAdapter,DriverType,SoftwareDevice,Flags,
+        pLevel,LevelCount,SDKVersion,CreateDeviceFlags,SwapChainFlags,
+        BufferCount,BufferWidth,BufferHeight,BufferFormat,SampleCount,Quality,
+        OutputWidth,OutputHeight,OutputFormat,RefreshRateNumerator,RefreshRateDenominator,
+        SyncInterval,BufferUsage);
+}
+
+HRESULT WINAPI D3D11Is11On12Supported(UINT* pSupported)
+{
+    loadReal();
+    if (!g_realIs11On12) return E_FAIL;
+    return g_realIs11On12(pSupported);
+}
+
+HRESULT WINAPI D3D11EnableStandardMultisampleQualityLevels(UINT QualityLevels)
+{
+    loadReal();
+    if (!g_realEnableMSQL) return E_FAIL;
+    return g_realEnableMSQL(QualityLevels);
+}
+
+HRESULT WINAPI D3D11GetMultisampleQualityLevels(UINT SampleCount, UINT* pNumQualityLevels)
+{
+    loadReal();
+    if (!g_realGetMSQL) return E_FAIL;
+    return g_realGetMSQL(SampleCount, pNumQualityLevels);
 }
 
 } // extern "C"

@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { writeDllCrosshair, removeDllCrosshair, moveReshadeDll, buildDllJson, writeDllJson, designToConfig } = require('../src/crosshair-dll');
+const { createHash } = require('node:crypto');
+const { writeDllCrosshair, removeDllCrosshair, moveReshadeDll, buildDllJson, writeDllJson, designToConfig, incompatibleHooks } = require('../src/crosshair-dll');
 const { availableDesign, legacyGeometry, normalize, presets, rasterSize, rasterSpans } = require('../src/crosshair');
 
 const reshade = Buffer.from('MZ fixture ReShadeVersion\0original');
@@ -38,8 +39,11 @@ test('the fix moves the original without overwriting an occupied destination', a
 
 test('an incompatible bundled DLL is rejected before it is copied into DayZ', async t => {
   const f = await setup(t);
-  await writeFile(path.join(f.resources, 'fix', 'fdzl_crosshair.dll'),
-    await readFile(path.join(__dirname, '../fix/fdzl_crosshair.dll')));
+  const fixture = Buffer.from('MZ fixture INCOMPATIBLE');
+  const hash = createHash('sha256').update(fixture).digest('hex');
+  incompatibleHooks.add(hash);
+  t.after(() => incompatibleHooks.delete(hash));
+  await writeFile(path.join(f.resources, 'fix', 'fdzl_crosshair.dll'), fixture);
   await assert.rejects(f.install(false), { code: 'FDZL_D3D_UNSUPPORTED' });
   await assert.rejects(f.get('d3d11.dll'), { code: 'ENOENT' });
 });
