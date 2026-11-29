@@ -220,51 +220,51 @@ float4 PS(VSOut i) : SV_Target {
 }
 )SHADER";
 
-// ── Init graphics pipeline ─────────────────────────────────────────────────
+// ── Init graphics pipeline (SEH-protected so a shader failure can't kill the game) ──
 static void initGraphics(ID3D11Device* dev) {
-    if (g_ready) return;
-    ID3DBlob *vs=nullptr, *ps=nullptr, *err=nullptr;
-    if (FAILED(D3DCompile(kShader, strlen(kShader), nullptr, nullptr, nullptr,
-            "VS","vs_5_0",0,0,&vs,&err))) { if(err)err->Release(); return; }
-    if (err){err->Release();err=nullptr;}
-    if (FAILED(D3DCompile(kShader, strlen(kShader), nullptr, nullptr, nullptr,
-            "PS","ps_5_0",0,0,&ps,&err))) { if(err)err->Release(); vs->Release(); return; }
-    if (err) err->Release();
-    if (FAILED(dev->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&g_vs))){
-        vs->Release();ps->Release();return;}
-    if (FAILED(dev->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&g_ps))){
-        vs->Release();ps->Release();g_vs->Release();return;}
-    vs->Release();ps->Release();
+    if (!dev || g_ready) return;
+        ID3DBlob *vs=nullptr, *ps=nullptr, *err=nullptr;
+        if (FAILED(D3DCompile(kShader, strlen(kShader), nullptr, nullptr, nullptr,
+                "VS","vs_5_0",0,0,&vs,&err))) { if(err)err->Release(); return; }
+        if (err){err->Release();err=nullptr;}
+        if (FAILED(D3DCompile(kShader, strlen(kShader), nullptr, nullptr, nullptr,
+                "PS","ps_5_0",0,0,&ps,&err))) { if(err)err->Release(); vs->Release(); return; }
+        if (err) err->Release();
+        if (FAILED(dev->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&g_vs))){
+            vs->Release();ps->Release();return;}
+        if (FAILED(dev->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&g_ps))){
+            vs->Release();ps->Release();g_vs->Release();return;}
+        vs->Release();ps->Release();
 
-    D3D11_BUFFER_DESC cbd={};
-    cbd.ByteWidth=64; cbd.Usage=D3D11_USAGE_DYNAMIC;
-    cbd.BindFlags=D3D11_BIND_CONSTANT_BUFFER; cbd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
-    if (FAILED(dev->CreateBuffer(&cbd,nullptr,&g_cb))) return;
+        D3D11_BUFFER_DESC cbd={};
+        cbd.ByteWidth=64; cbd.Usage=D3D11_USAGE_DYNAMIC;
+        cbd.BindFlags=D3D11_BIND_CONSTANT_BUFFER; cbd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+        if (FAILED(dev->CreateBuffer(&cbd,nullptr,&g_cb))) return;
 
-    D3D11_RASTERIZER_DESC rsd={};
-    rsd.FillMode=D3D11_FILL_SOLID; rsd.CullMode=D3D11_CULL_NONE; rsd.DepthClipEnable=false;
-    if (FAILED(dev->CreateRasterizerState(&rsd,&g_rs))) return;
+        D3D11_RASTERIZER_DESC rsd={};
+        rsd.FillMode=D3D11_FILL_SOLID; rsd.CullMode=D3D11_CULL_NONE; rsd.DepthClipEnable=false;
+        if (FAILED(dev->CreateRasterizerState(&rsd,&g_rs))) return;
 
-    D3D11_BLEND_DESC blend = {};
-    auto& target = blend.RenderTarget[0];
-    target.BlendEnable = TRUE;
-    target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
-    target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    target.BlendOp = D3D11_BLEND_OP_ADD;
-    target.SrcBlendAlpha = D3D11_BLEND_ZERO;
-    target.DestBlendAlpha = D3D11_BLEND_ONE;
-    target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
-    target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-    if (FAILED(dev->CreateBlendState(&blend, &g_blend))) return;
+        D3D11_BLEND_DESC blend = {};
+        auto& target = blend.RenderTarget[0];
+        target.BlendEnable = TRUE;
+        target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        target.BlendOp = D3D11_BLEND_OP_ADD;
+        target.SrcBlendAlpha = D3D11_BLEND_ZERO;
+        target.DestBlendAlpha = D3D11_BLEND_ONE;
+        target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        if (FAILED(dev->CreateBlendState(&blend, &g_blend))) return;
 
-    D3D11_TEXTURE2D_DESC pixels = {};
-    pixels.Width = pixels.Height = kRasterSize;
-    pixels.ArraySize = pixels.MipLevels = pixels.SampleDesc.Count = 1;
-    pixels.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    pixels.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(dev->CreateTexture2D(&pixels, nullptr, &g_pixels))) return;
-    if (FAILED(dev->CreateShaderResourceView(g_pixels, nullptr, &g_pixelView))) return;
-    g_ready = true;
+        D3D11_TEXTURE2D_DESC pixels = {};
+        pixels.Width = pixels.Height = kRasterSize;
+        pixels.ArraySize = pixels.MipLevels = pixels.SampleDesc.Count = 1;
+        pixels.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        pixels.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(dev->CreateTexture2D(&pixels, nullptr, &g_pixels))) return;
+        if (FAILED(dev->CreateShaderResourceView(g_pixels, nullptr, &g_pixelView))) return;
+        g_ready = true;
 }
 
 // ── Draw crosshair (save/restore pipeline state) ───────────────────────────
@@ -429,7 +429,20 @@ static void loadReal() {
     g_realGetMSQL = (fnGetMSQL) GetProcAddress(g_realD3D11, "D3D11GetMultisampleQualityLevels");
 }
 
-// ── DllMain ────────────────────────────────────────────────────────────────
+// ── Lazy init (called on first export, NOT in DllMain) ─────────────────────
+// Creating a thread during DLL_PROCESS_ATTACH is dangerous: the thread runs
+// while the loader lock is still held.  We defer loadConfig + CreateThread
+// to the first D3D11CreateDevice* call, by which time the loader is free.
+static volatile LONG g_lazyInit = 0;
+
+static void lazyInit() {
+    if (InterlockedCompareExchange(&g_lazyInit, 1, 0) != 0) return;
+    loadConfig(g_configPath);
+    g_threadRunning = true;
+    g_configThread = CreateThread(nullptr, 0, configThread, nullptr, 0, nullptr);
+}
+
+// ── DllMain (minimal: only loadReal + path setup) ──────────────────────────
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(h);
@@ -439,9 +452,6 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
         char* s = strrchr(path, '\\');
         if (s) { *s = 0; strcat_s(path, MAX_PATH, "\\fdzl_crosshair.json"); }
         strncpy_s(g_configPath, MAX_PATH, path, _TRUNCATE);
-        loadConfig(g_configPath);
-        g_threadRunning = true;
-        g_configThread = CreateThread(nullptr, 0, configThread, nullptr, 0, nullptr);
     }
     if (reason == DLL_PROCESS_DETACH) {
         g_threadRunning = false;
@@ -464,6 +474,7 @@ HRESULT WINAPI D3D11CreateDevice(
     ID3D11DeviceContext** ppCtx)
 {
     loadReal();
+    lazyInit();
     if (!g_realCreateDev) return E_FAIL;
     HRESULT hr = g_realCreateDev(pAdapter,DriverType,SoftwareDevice,Flags,
         pLevels,LevelCount,SDKVersion,ppDevice,pLevel,ppCtx);
@@ -484,6 +495,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(
     D3D_FEATURE_LEVEL* pLevel, ID3D11DeviceContext** ppCtx)
 {
     loadReal();
+    lazyInit();
     if (!g_realCreateDevSC) return E_FAIL;
     HRESULT hr = g_realCreateDevSC(pAdapter,DriverType,SoftwareDevice,Flags,
         pLevels,LevelCount,SDKVersion,pSCDesc,ppSC,ppDevice,pLevel,ppCtx);
@@ -507,6 +519,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain1(
     IDXGISwapChain1** ppSC)
 {
     loadReal();
+    lazyInit();
     if (!g_realCreateDevSC1) return E_FAIL;
     HRESULT hr = g_realCreateDevSC1(pAdapter,DriverType,SoftwareDevice,Flags,
         pLevels,LevelCount,SDKVersion,pSCDesc,pSampleDesc,SwapChainFlags,
@@ -531,6 +544,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain2(
     IDXGISwapChain2** ppSC)
 {
     loadReal();
+    lazyInit();
     if (!g_realCreateDevSC2) return E_FAIL;
     HRESULT hr = g_realCreateDevSC2(pAdapter,DriverType,SoftwareDevice,Flags,
         pLevels,LevelCount,SDKVersion,pSCDesc,pSampleDesc,SwapChainFlags,
@@ -555,6 +569,7 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain3(
     IDXGISwapChain** ppSC)
 {
     loadReal();
+    lazyInit();
     if (!g_realCreateDevSC3) return E_FAIL;
     HRESULT hr = g_realCreateDevSC3(pAdapter,DriverType,SoftwareDevice,Flags,
         pLevels,LevelCount,SDKVersion,pSCDesc,pSampleDesc,SwapChainFlags,
