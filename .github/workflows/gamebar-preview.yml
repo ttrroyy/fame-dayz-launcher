@@ -20,6 +20,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $env:NUGET_PACKAGES = Join-Path $env:GITHUB_WORKSPACE '.nuget-packages'
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Fame DayZ Launcher' `
             -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(90)
           & ./gamebar/build.ps1 -CertificateThumbprint $cert.Thumbprint
