@@ -132,8 +132,8 @@
         <div class="crosshair-fields">
           <label><span data-text="crosshairMode"></span><select id="crosshair-mode" aria-describedby="crosshair-mode-lock" disabled>
             <option value="overlay" data-text="crosshairModeOverlay"></option>
+            <option value="gamebar" data-text="crosshairModeGameBar"></option>
             <option value="reshade" data-text="crosshairModeReshade" disabled></option>
-            <option value="dll" data-text="crosshairModeDll"></option>
           </select></label>
           <p id="crosshair-mode-lock" class="muted" data-text="crosshairModeLocked" hidden></p>
           <label><span data-text="crosshairPreset"></span><select id="crosshair-preset">
@@ -150,6 +150,17 @@
             <option value="tiny-cross-1" data-text="crosshairTinyThin"></option>
           </select></label>
           <p id="crosshair-windowed-tip" class="muted" data-text="crosshairWindowedTip" hidden></p>
+          <details id="gamebar-setup" hidden>
+            <summary data-text="gameBarSetup"></summary>
+            <p id="gamebar-status" class="muted" role="status"></p>
+            <ol class="muted">
+              <li data-text="gameBarOpenStep"></li>
+              <li data-text="gameBarPinStep"></li>
+              <li data-text="gameBarClickStep"></li>
+            </ol>
+            <button type="button" id="gamebar-open" data-text="gameBarOpen"></button>
+            <button type="button" id="gamebar-refresh" data-text="gameBarRefresh"></button>
+          </details>
           <label><span data-text="crosshairShape"></span><select data-crosshair="shape">
             <option value="cross" data-text="crosshairClassic"></option>
             <option value="dot" data-text="crosshairDot"></option>

@@ -56,7 +56,7 @@
       color: color(value?.color, '#f5f5f5'),
       opacity: number(value?.opacity, 10, 100, 100),
       outline: value?.outline !== false,
-      mode: ['overlay', 'reshade', 'dll'].includes(value?.mode) ? value.mode : 'overlay',
+      mode: ['overlay', 'reshade', 'gamebar'].includes(value?.mode) ? value.mode : 'overlay',
       outlineWidth: number(value?.outlineWidth, 0.25, 4, Math.max(0.25, quarter(Math.min(1, thickness / 2)))),
       outlineColor: color(value?.outlineColor, '#080808'),
     };
@@ -147,9 +147,8 @@
   }
 
   function availableDesign(design, reshadeFix) {
-    if (design.mode === 'overlay') return design;
-    const mode = reshadeFix ? 'reshade' : 'dll';
-    return design.mode === mode ? design : { ...design, mode };
+    if (design.mode === 'overlay' || design.mode === 'gamebar' || design.mode === 'reshade' && reshadeFix) return design;
+    return { ...design, mode: 'overlay' };
   }
 
   const api = { viewport, rasterSize, maxLayers, presets, normalize, fromStored, svg, legacyGeometry, availableDesign, pixelSpans, rasterSpans };

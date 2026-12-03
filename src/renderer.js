@@ -1209,12 +1209,32 @@ function updateCrosshairModeOptions() {
   const selectedMode = savedCrosshair?.mode ?? crosshairDesign.mode;
   for (const option of crosshairMode.options) {
     const mode = option.value;
-    option.disabled = crosshairModeLocked ? mode !== selectedMode :
-      mode === 'reshade' && !options.reshadeFix ||
-      mode === 'dll' && Boolean(options.reshadeFix);
+    option.disabled = crosshairModeLocked ? mode !== selectedMode : mode === 'reshade' && !options.reshadeFix;
   }
   show('crosshair-windowed-tip', crosshairDesign.mode === 'overlay');
+  show('gamebar-setup', crosshairDesign.mode === 'gamebar');
 }
+
+async function refreshGameBarStatus() {
+  const button = $('gamebar-refresh');
+  button.disabled = true;
+  try {
+    const status = await api.gameBarStatus();
+    label('gamebar-status', tr(!status ? 'gameBarUnknown' : !status.gameBar ? 'gameBarMissing' :
+      !status.widget ? 'gameBarWidgetMissing' : 'gameBarWidgetInstalled'));
+    $('gamebar-open').disabled = !status?.gameBar;
+  } catch (error) {
+    label('gamebar-status', readable(error));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$('gamebar-setup').addEventListener('toggle', () => {
+  if ($('gamebar-setup').open) refreshGameBarStatus();
+});
+$('gamebar-refresh').onclick = refreshGameBarStatus;
+$('gamebar-open').onclick = () => api.openGameBar().catch(error => label('gamebar-status', readable(error)));
 
 function syncCrosshairMode() {
   if (savedCrosshair) savedCrosshair = FDZLCrosshair.availableDesign(savedCrosshair, options.reshadeFix);

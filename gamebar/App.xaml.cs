@@ -1,0 +1,108 @@
+using System;
+using System.IO;
+using Microsoft.Gaming.XboxGameBar;
+using Windows.ApplicationModel.Activation;
+using Windows.Storage;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Media;
+using Windows.UI.Xaml.Media.Imaging;
+
+namespace Fdzl.GameBar
+{
+    sealed partial class App : Application
+    {
+        public App() { InitializeComponent(); }
+
+        protected override void OnLaunched(LaunchActivatedEventArgs args)
+        {
+            if (args.PrelaunchActivated) return;
+            Window.Current.Content = new TextBlock {
+                Text = "Press Win + G and open FDZL Crosshair from the Widget Menu.",
+                Margin = new Thickness(24), TextWrapping = TextWrapping.Wrap
+            };
+            Window.Current.Activate();
+        }
+
+        protected override void OnActivated(IActivatedEventArgs args)
+        {
+            var activation = args as XboxGameBarWidgetActivatedEventArgs;
+            if (activation == null || !activation.IsLaunchActivation) return;
+
+            var window = Window.Current;
+            var frame = new Frame();
+            window.Content = frame;
+            var widget = new XboxGameBarWidget(activation, window.CoreWindow, frame);
+            var crosshair = new CrosshairView(widget);
+            frame.Content = crosshair;
+            window.Closed += (_, __) => crosshair.Dispose();
+            window.Activate();
+        }
+    }
+
+    sealed class CrosshairView : Grid, IDisposable
+    {
+        private readonly XboxGameBarWidget widget;
+        private readonly Image image = new Image { Width = 160, Height = 160, Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        private readonly StorageFolder folder = ApplicationData.Current.LocalFolder;
+        private DateTimeOffset imageModified;
+        private bool updating;
+        private bool closed;
+
+        public CrosshairView(XboxGameBarWidget widget)
+        {
+            this.widget = widget;
+            IsHitTestVisible = false;
+            Children.Add(image);
+            timer.Tick += Refresh;
+            timer.Start();
+        }
+
+        private async void Refresh(object sender, object args)
+        {
+            if (updating || closed || !widget.Visible) return;
+            updating = true;
+            try
+            {
+                var lease = await folder.TryGetItemAsync("dayz-active");
+                bool foreground = widget.GameBarDisplayMode == XboxGameBarDisplayMode.Foreground;
+                bool active = lease != null && DateTimeOffset.UtcNow -
+                    (await lease.GetBasicPropertiesAsync()).DateModified < TimeSpan.FromSeconds(4);
+                image.Visibility = foreground || active ? Visibility.Visible : Visibility.Collapsed;
+                if (image.Visibility == Visibility.Collapsed) return;
+
+                var file = await folder.TryGetItemAsync("crosshair.svg") as StorageFile;
+                if (file == null)
+                {
+                    image.Source = null;
+                    imageModified = default(DateTimeOffset);
+                    return;
+                }
+                var modified = (await file.GetBasicPropertiesAsync()).DateModified;
+                if (image.Source != null && modified == imageModified) return;
+                using (var stream = await file.OpenAsync(FileAccessMode.Read))
+                {
+                    if (stream.Size > 2 * 1024 * 1024) return;
+                    var source = new SvgImageSource();
+                    if (await source.SetSourceAsync(stream) == SvgImageSourceLoadStatus.Success && !closed)
+                    {
+                        image.Source = source;
+                        imageModified = modified;
+                    }
+                }
+            }
+            catch (IOException) { /* The launcher may replace the file between reads. */ }
+            catch (UnauthorizedAccessException) { image.Source = null; }
+            finally { updating = false; }
+        }
+
+        public void Dispose()
+        {
+            closed = true;
+            timer.Stop();
+            timer.Tick -= Refresh;
+        }
+    }
+}

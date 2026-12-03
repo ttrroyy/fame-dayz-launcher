@@ -1,0 +1,55 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { availableDesign, normalize } = require('../src/crosshair');
+const { moveReshadeDll, removeLegacyCrosshair } = require('../src/reshade-dll');
+
+const reshade = Buffer.from('MZ fixture ReShadeVersion\0original');
+const foreign = Buffer.from('MZ fixture unrelated DLL');
+const backup = 'fdzl-reshade-backup.dll';
+
+async function setup(t) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'fdzl-dll-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return {
+    directory,
+    file: name => path.join(directory, name),
+    put: (name, bytes) => writeFile(path.join(directory, name), bytes),
+    get: name => readFile(path.join(directory, name)),
+    cleanup: () => removeLegacyCrosshair(directory),
+  };
+}
+
+test('a saved D3D design migrates to the external overlay without changing its appearance', () => {
+  const legacy = normalize({ mode: 'dll', shape: 'dot', size: 12, color: '#ff0000' });
+  assert.deepEqual(availableDesign(legacy, true), { ...legacy, mode: 'overlay' });
+});
+
+test('cleanup restores the parked DLL without removing unrelated files', async t => {
+  const f = await setup(t);
+  await mkdir(f.file('fdzl'));
+  await f.put('dxgi.dll', foreign);
+  await f.put(backup, reshade);
+  await f.put('fdzl/keep.txt', 'user file');
+
+  await f.cleanup();
+  await f.cleanup();
+  assert.deepEqual(await f.get('d3d11.dll'), reshade);
+  assert.deepEqual(await f.get('dxgi.dll'), foreign);
+  assert.equal((await f.get('fdzl/keep.txt')).toString(), 'user file');
+  await assert.rejects(f.get(backup), { code: 'ENOENT' });
+});
+
+test('recovery and ReShade rename preserve foreign destinations', async t => {
+  const f = await setup(t);
+  await f.put('d3d11.dll', foreign);
+  await f.put('dxgi.dll', reshade);
+  await f.put(backup, reshade);
+  await assert.rejects(f.cleanup(), /уже занят/u);
+  await assert.rejects(moveReshadeDll(f.file('dxgi.dll'), f.file('d3d11.dll'), reshade), { code: 'EEXIST' });
+  assert.deepEqual(await f.get('d3d11.dll'), foreign);
+  assert.deepEqual(await f.get('dxgi.dll'), reshade);
+  assert.deepEqual(await f.get(backup), reshade);
+});

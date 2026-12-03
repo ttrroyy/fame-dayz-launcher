@@ -135,6 +135,7 @@ FunctionEnd
       !insertmacro FdzlDirectory "$INSTDIR\resources\fix"
         Delete "$INSTDIR\resources\fix\BattlEye.zip"
         Delete "$INSTDIR\resources\fix\fdzl_crosshair.dll"
+        Delete "$INSTDIR\resources\fix\fdzl_inject.exe"
         Delete "$INSTDIR\resources\fix\Shaders.zip"
         RMDir "$INSTDIR\resources\fix"
       ${EndIf}

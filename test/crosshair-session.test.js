@@ -5,7 +5,6 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { crosshairSession, changeCrosshairSession, overlayDesign } = require('../src/crosshair-session');
 const { generateShader, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('../src/crosshair-reshade');
-const { buildDllJson } = require('../src/crosshair-dll');
 const { fromStored, legacyGeometry, normalize, presets, svg } = require('../src/crosshair');
 
 const design = mode => ({ mode, size: 4 });
@@ -21,15 +20,15 @@ test('the DayZ preset uses a wider horizontal gap in the overlay and ReShade', (
   assert.match(shader, /^#define XHAIR_GAP_X 2$/mu);
 });
 
-test('a stale overlay cannot draw when the selected mode or active session uses a hook', () => {
+test('a stale overlay cannot draw in Game Bar or an active ReShade session', () => {
   const current = design('overlay');
   const staleSession = crosshairSession(current, true);
   assert.equal(overlayDesign(current, true, staleSession), current);
   assert.equal(overlayDesign(current, false, staleSession), null);
-  for (const mode of ['dll', 'reshade']) {
+  for (const mode of ['gamebar', 'reshade']) {
     assert.equal(overlayDesign(design(mode), true, staleSession), null);
-    assert.equal(overlayDesign(current, true, { ...staleSession, native: mode }), null);
   }
+  assert.equal(overlayDesign(current, true, { ...staleSession, native: 'reshade' }), null);
 });
 
 test('all crosshair shapes produce valid render parameters at minimum and maximum sizes', () => {
@@ -49,12 +48,6 @@ test('all crosshair shapes produce valid render parameters at minimum and maximu
         }
         assert.equal(Number(macros.get('XHAIR_SHAPE')), index);
         assert.equal(Number(macros.get('XHAIR_OPACITY')), Number(enabled));
-        const config = JSON.parse(JSON.stringify(buildDllJson(legacy, { enabled })));
-        assert.equal(config.shape, index);
-        assert.equal(config.enabled, enabled);
-        for (const key of ['size', 'gap', 'thickness', 'stretch', 'r', 'g', 'b', 'opacity']) {
-          assert.ok(Number.isFinite(config[key]), `${shape} at ${size}: ${key}`);
-        }
       }
     }
   }
@@ -66,18 +59,16 @@ test('an overlay can be changed and disabled while native mode changes wait', ()
   let active = crosshairSession(overlay, true);
   active = changeCrosshairSession(active, crosshairSession(edited, true), true);
   assert.equal(active.overlay, edited);
-  const next = crosshairSession(design('dll'), true);
+  const next = crosshairSession(design('gamebar'), true);
   assert.deepEqual(changeCrosshairSession(active, next, true), { native: null, overlay: edited });
   assert.deepEqual(changeCrosshairSession(active, next, false), { native: null, overlay: null });
 });
 
 test('a native crosshair stays in place until DayZ exits, without drawing a second overlay', () => {
-  for (const mode of ['dll', 'reshade']) {
-    const active = crosshairSession(design(mode), true);
-    const overlay = design('overlay');
-    assert.deepEqual(changeCrosshairSession(active, crosshairSession(overlay, true), true), active);
-    assert.deepEqual(changeCrosshairSession(active, crosshairSession(overlay, false), false), active);
-  }
+  const active = crosshairSession(design('reshade'), true);
+  const overlay = design('overlay');
+  assert.deepEqual(changeCrosshairSession(active, crosshairSession(overlay, true), true), active);
+  assert.deepEqual(changeCrosshairSession(active, crosshairSession(overlay, false), false), active);
 });
 
 test('reloading the FDZL ReShade effect supports disabling it without removing the shader', async t => {

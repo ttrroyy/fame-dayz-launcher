@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('fdzl', {
   displayModes: () => request('display-modes'),
   crosshair: () => request('crosshair'),
   crosshairModeLocked: () => request('crosshair-mode-locked'),
+  gameBarStatus: () => request('gamebar-status'),
+  openGameBar: () => request('gamebar-open'),
   setCrosshair: design => request('set-crosshair', design),
   profileControls: () => request('profile-controls'),
   browseInstallation: () => request('browse-installation'),

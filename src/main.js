@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require('electron');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -12,6 +12,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
 const { userInfo } = require('node:os');
 const desktop = require('./desktop');
+const gameBar = require('./gamebar');
 const { prepareGameVideo } = require('./dayz-video');
 const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair,
   legacyGeometry, availableDesign } = require('./crosshair');
@@ -19,10 +20,10 @@ const { crosshairSession, changeCrosshairSession, overlayDesign } = require('./c
 const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
-const { dayzIsRunning, dayzGamePid, stopDayz } = require('./game-process');
+const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
 const { reshadeCrosshairPath, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
-const { readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair, writeDllJson } = require('./crosshair-dll');
+const { readDll, isReshadeDll, moveReshadeDll, hasLegacyCrosshair, removeLegacyCrosshair } = require('./reshade-dll');
 const restoreShaders = require('./shaders-repair');
 const { readHotkey, writeHotkey } = require('./reshade-hotkey');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
@@ -50,7 +51,15 @@ let pendingCrosshairFiles = false;
 let pendingReshadeFix = false;
 let overlay;
 let overlayTimer;
+let gameBarTimer;
+let gameBarUpdating = false;
+let gameBarDirty = false;
+let overlayReady = false;
+let overlayRaisedAt = 0;
+let overlayRetryAt = 0;
+let exclusiveNoticePid;
 let displayRestore;
+let restoreCfg;
 let gameTimer;
 let gameSpawn;
 let pingAvailabilityTimer;
@@ -273,7 +282,7 @@ function queueCrosshairSettings(action) {
 }
 
 function restoreCrosshairDll() {
-  return queueCrosshairDll(() => removeDllCrosshair(directory, crosshairResources(), launchOptions.reshadeFix))
+  return queueCrosshairDll(() => removeLegacyCrosshair(directory))
     .catch(error => {
       console.warn('FDZL ReShade:', error.message);
       launchProgress('reshadeRestoreFailed', error.message);
@@ -300,7 +309,6 @@ async function applyReshadeFix(enabled, signal) {
     const backup = await readDll(path.join(gameDirectory, 'fdzl-reshade-backup.dll'));
     if (backup) return;
     const [d3dBytes, dxgiBytes] = await Promise.all([readDll(d3d), readDll(dxgi)]);
-    // Hook lives in d3d11.dll: ON → park ReShade in dxgi.dll, OFF → restore ReShade to d3d11.dll
     const original = enabled ? d3dBytes : dxgiBytes;
     if (!isReshadeDll(original)) return;
     const target = enabled ? dxgi : d3d;
@@ -322,11 +330,7 @@ async function writeSelectedShader(design, enabled) {
 async function readGameCrosshair(previous) {
   if (!directory) return previous;
   try {
-    const [loaded, bundled] = await Promise.all([
-      readDll(path.join(directory, 'fdzl_crosshair.dll')),
-      readDll(path.join(crosshairResources(), 'fix', 'fdzl_crosshair.dll')),
-    ]);
-    if (bundled && loaded?.equals(bundled)) return { native: 'dll', overlay: null };
+    if (await hasLegacyCrosshair(directory)) return { native: 'unknown', overlay: null };
     const shader = reshadeCrosshairPath(directory);
     if (await stat(shader).then(info => info.isFile(), error => {
       if (error.code !== 'ENOENT') throw error;
@@ -360,10 +364,7 @@ async function updateCrosshairSession(previous, fixChanged = false) {
     const live = !launched && !stopGameJob && await dayzIsRunning().catch(() => false);
     let notice = pendingCrosshairFiles ? 'crosshairDeferred' : '';
     try {
-      if (directory && live && !fixChanged && active.native === 'dll' && crosshair.mode === 'dll') {
-        await writeDllJson(directory, legacyGeometry(crosshair), { enabled });
-        notice = '';
-      } else if (directory && live && !fixChanged && active.native === 'reshade' && (!enabled || desired.native === 'reshade')) {
+      if (directory && live && !fixChanged && active.native === 'reshade' && (!enabled || desired.native === 'reshade')) {
         await updateReshadeCrosshair(directory, shaderGeometry(crosshair), enabled);
         notice = 'crosshairReloadReshade';
       }
@@ -438,22 +439,18 @@ async function startGame(server, modIds, password, signal) {
   if (await dayzIsRunning()) throw new Error('DayZ уже запущена.');
   if (await dayzIsRunning(true)) throw new Error('DayZ уже запускается.');
   signal.throwIfAborted();
-  // ── Hudsight-style: clean folder → crosshair → spawn DayZ_BE.exe ──
   const crosshairEnabled = launchOptions.crosshairEnabled;
-  const useDll = crosshairEnabled && crosshair.mode === 'dll';
   const useReshade = crosshairEnabled && crosshair.mode === 'reshade';
 
   gameCrosshair = crosshairSession(crosshair, crosshairEnabled);
   configureOverlay();
   redrawOverlay();
 
-  // 1. Clean up leftover DLLs / json from previous sessions
   launchProgress('checkingReshadeFiles');
-  await queueCrosshairDll(() => removeDllCrosshair(directory, crosshairResources(), launchOptions.reshadeFix));
+  await queueCrosshairDll(() => removeLegacyCrosshair(directory));
   if (!useReshade) await removeReshadeCrosshair(directory).catch(() => {});
   signal.throwIfAborted();
 
-  // 2. Optional: ReShade fix (rename d3d11↔dxgi + shaders)
   if (launchOptions.reshadeFix) {
     launchProgress('reshadeFixing');
     await applyReshadeFix(true, signal);
@@ -461,31 +458,35 @@ async function startGame(server, modIds, password, signal) {
   }
   signal.throwIfAborted();
 
-  // 3. Set up crosshair if enabled
-  if (useDll) {
-    launchProgress('preparingD3dCrosshair');
-    await queueCrosshairDll(() => writeDllCrosshair(directory, legacyGeometry(crosshair),
-      crosshairResources(), launchOptions.reshadeFix));
-  } else if (useReshade) {
+  if (useReshade) {
     await writeReshadeCrosshair(directory, shaderGeometry(crosshair), true)
       .catch(error => launchProgress('reshadeRestoreFailed', error.message));
   }
   signal.throwIfAborted();
 
-  // 4. Launch: spawn DayZ_BE.exe, wait for DayZ_x64.exe
+  const video = launchOptions.video;
+  let windowMode;
   try {
+    if (video?.enabled) {
+      launchProgress('preparingGameVideo');
+      const mode = desktop.resolveMode(video.size);
+      restoreCfg = await prepareGameVideo(
+        path.join(app.getPath('documents'), 'DayZ', 'DayZ.cfg'), video.output, mode);
+      signal.throwIfAborted();
+      if (video.output === 'windowed') {
+        displayRestore = desktop.switchMode(mode);
+        windowMode = mode;
+      }
+    }
+    signal.throwIfAborted();
     await openGame(server, modPaths, password, signal);
     signal.throwIfAborted();
-    // 5. Inject crosshair DLL (Hudsight-style)
-    if (useDll) {
-      launchProgress('injectingCrosshair');
-      await injectCrosshair(signal);
-    }
     launchProgress('dayzStarted');
-    monitorGame();
+    monitorGame(windowMode);
     if (launchOptions.trayOnLaunch && !window.isDestroyed()) hideInTray();
   } catch (error) {
     restoreDisplay();
+    await restoreCfgFile();
     throw error;
   }
 }
@@ -502,26 +503,6 @@ async function spawnGame(executable, args) {
     });
     child.unref();
   }
-}
-
-async function injectCrosshair(signal) {
-  const injector = path.join(directory, 'fdzl_inject.exe');
-  const dll = path.join(directory, 'fdzl_crosshair.dll');
-  let pid;
-  const startedAt = Date.now();
-  for (;;) {
-    signal.throwIfAborted();
-    pid = dayzGamePid();
-    if (pid) break;
-    if (Date.now() - startedAt > 15000) throw new Error('Не удалось найти PID DayZ_x64.exe.');
-    await sleep(250, undefined, { signal });
-  }
-  await new Promise((resolve, reject) => {
-    execFile(injector, [String(pid), dll], { timeout: 10000, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) reject(new Error('Инжекция прицела: ' + (stderr || error.message).trim()));
-      else resolve(stdout);
-    });
-  });
 }
 
 async function openGame(server, modPaths, password, signal) {
@@ -562,6 +543,12 @@ function restoreDisplay() {
   restore?.();
 }
 
+async function restoreCfgFile() {
+  const restore = restoreCfg;
+  restoreCfg = undefined;
+  await restore?.();
+}
+
 function stopGame() {
   if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
   if (stopGameJob) return stopGameJob;
@@ -574,6 +561,7 @@ function stopGame() {
     await pendingSpawn?.catch(() => {});
     const stopped = await stopDayz(directory, launching);
     restoreDisplay();
+    await restoreCfgFile();
     if (!gameTimer) monitorGame(undefined, false);
     return stopped;
   })().finally(() => { stopGameJob = undefined; });
@@ -596,6 +584,7 @@ function monitorGame(windowMode, reportExit = true) {
           return;
         }
         restoreDisplay();
+        await restoreCfgFile();
         gameCrosshair = undefined;
         configureOverlay();
         redrawOverlay();
@@ -616,13 +605,15 @@ function monitorGame(windowMode, reportExit = true) {
 }
 
 function syncOverlay() {
-  const center = !window.isDestroyed() && overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair) && desktop.dayzCenter();
+  const center = window && !window.isDestroyed() &&
+    overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair) && desktop.dayzCenter();
   if (!center) {
     if (overlay?.isVisible()) overlay.hide();
     return;
   }
-  const point = screen.screenToDipPoint(center);
   if (!overlay) {
+    if (Date.now() < overlayRetryAt) return;
+    overlayReady = false;
     overlay = new BrowserWindow({
       width: overlaySize, height: overlaySize, frame: false, transparent: true, focusable: false, show: false,
       skipTaskbar: true, resizable: false, movable: false, fullscreenable: false, hasShadow: false,
@@ -634,30 +625,80 @@ function syncOverlay() {
     overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     overlay.webContents.on('will-navigate', event => event.preventDefault());
     const current = overlay;
+    const discard = () => {
+      if (current !== overlay) return;
+      overlay = undefined;
+      overlayReady = false;
+      overlayRetryAt = Date.now() + 1000;
+      if (!current.isDestroyed()) current.destroy();
+    };
+    current.webContents.once('render-process-gone', discard);
+    current.once('closed', discard);
     current.loadFile(path.join(__dirname, 'overlay.html')).then(() => {
-      if (current === overlay) redrawOverlay();
-    }).catch(error => console.warn('FDZL overlay:', error.message));
+      if (current !== overlay) return;
+      overlayReady = true;
+      redrawOverlay();
+      syncOverlay();
+    }).catch(error => {
+      console.warn('FDZL overlay:', error.message);
+      discard();
+    });
   }
-  const x = Math.round(point.x) - overlaySize / 2;
-  const y = Math.round(point.y) - overlaySize / 2;
-  const bounds = overlay.getBounds();
-  if (bounds.x !== x || bounds.y !== y) overlay.setPosition(x, y);
-  if (!overlay.isVisible() && !overlay.webContents.isLoading()) overlay.showInactive();
+  if (!overlayReady) return;
+  const show = !overlay.isVisible();
+  const now = Date.now();
+  const raise = show || now - overlayRaisedAt >= 1000;
+  if (raise && !launched && exclusiveNoticePid !== center.pid && desktop.exclusiveDirect3D()) {
+    exclusiveNoticePid = center.pid;
+    launchProgress('crosshairExclusiveFullscreen');
+  }
+  if (!desktop.positionOverlay(overlay.getNativeWindowHandle(), center, raise)) return;
+  if (raise) overlayRaisedAt = now;
+  if (show) overlay.showInactive();
 }
 
 function redrawOverlay() {
   const design = overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair);
-  if (!overlay || overlay.webContents.isLoading()) return;
+  if (!overlay || !overlayReady) return;
   overlay.webContents.send('overlay-design', design);
 }
 
 function configureOverlay() {
-  clearInterval(overlayTimer);
+  const gameBarEnabled = crosshair.mode === 'gamebar' && launchOptions.crosshairEnabled;
+  const gameBarWasEnabled = Boolean(gameBarTimer);
+  if (gameBarEnabled) gameBarTimer ??= setInterval(syncGameBar, 750);
+  else {
+    clearInterval(gameBarTimer);
+    gameBarTimer = undefined;
+  }
+  if (gameBarEnabled || gameBarWasEnabled) syncGameBar();
   if (overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair)) {
-    overlayTimer = setInterval(syncOverlay, 150);
+    overlayTimer ??= setInterval(syncOverlay, 50);
+    syncOverlay();
   } else {
-    overlay?.destroy();
+    clearInterval(overlayTimer);
+    overlayTimer = undefined;
+    exclusiveNoticePid = undefined;
+    const current = overlay;
     overlay = undefined;
+    current?.destroy();
+  }
+}
+
+async function syncGameBar() {
+  gameBarDirty = true;
+  if (gameBarUpdating) return;
+  gameBarUpdating = true;
+  try {
+    do {
+      gameBarDirty = false;
+      const design = gameBarTimer ? crosshair : null;
+      await gameBar.update(design, Boolean(design && !gameCrosshair?.native && desktop.dayzCenter()));
+    } while (gameBarDirty);
+  } catch (error) {
+    console.warn('FDZL Game Bar:', error.message);
+  } finally {
+    gameBarUpdating = false;
   }
 }
 
@@ -726,6 +767,8 @@ async function requestExit() {
       if (response !== 1) return;
     }
     if (wasLaunching || launched || stopGameJob) await stopGame();
+    restoreDisplay();
+    await restoreCfgFile();
     allowClose = true;
     window.close();
   } catch (error) {
@@ -814,6 +857,8 @@ app.whenReady().then(async () => {
     pauseAutomaticPing();
     clearInterval(gameTimer);
     clearInterval(overlayTimer);
+    clearInterval(gameBarTimer);
+    gameBarTimer = undefined;
     overlay?.destroy();
     overlay = undefined;
     tray?.destroy();
@@ -838,6 +883,12 @@ app.whenReady().then(async () => {
   handle('display-modes', desktop.displayChoices);
   handle('crosshair', () => crosshair);
   handle('crosshair-mode-locked', gameFilesInUse);
+  handle('gamebar-status', () => gameBar.installation(true));
+  handle('gamebar-open', async () => {
+    const state = await gameBar.installation();
+    if (!state?.gameBar) throw new Error(strings.gameBarMissing[language]);
+    await shell.openExternal(state.widget ? `ms-gamebar:activate/${state.widget}_App_Crosshair` : 'ms-gamebar:');
+  });
   handle('set-crosshair', input => queueCrosshairSettings(async () => {
     const design = availableDesign(normalizeCrosshair(input), launchOptions.reshadeFix);
     if (design.mode !== crosshair.mode && await gameFilesInUse()) {

@@ -1,0 +1,41 @@
+name: FDZL Game Bar widget
+
+on:
+  push:
+    branches: [gamebar-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  widget:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test-sign the widget
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Fame DayZ Launcher' `
+            -CertStoreLocation Cert:\CurrentUser\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(90)
+          & ./gamebar/build.ps1 -CertificateThumbprint $cert.Thumbprint
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $package = Get-ChildItem gamebar -Recurse -File -Include '*.appx', '*.msix' |
+            Where-Object { $_.BaseName -match '^FDZL\.GameBar_' -and $_.FullName -notmatch '[\\/]Dependencies[\\/]' } |
+            Select-Object -First 1
+          if (!$package) { throw 'The packaged widget was not found.' }
+          $signed = Get-AuthenticodeSignature -FilePath $package.FullName
+          if ($signed.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Unexpected widget signer.' }
+          New-Item -ItemType Directory -Path widget-preview | Out-Null
+          Copy-Item (Join-Path $package.DirectoryName '*') widget-preview -Recurse
+          Copy-Item gamebar/README.md widget-preview
+          Export-Certificate -Cert $cert -FilePath widget-preview/FDZL-Preview.cer | Out-Null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FDZL-Game-Bar-widget-preview-x64
+          path: widget-preview/
+          if-no-files-found: error

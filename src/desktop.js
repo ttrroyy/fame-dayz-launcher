@@ -8,12 +8,16 @@ const foreground = user.func('void *GetForegroundWindow()');
 const windowPid = user.func('uint32_t GetWindowThreadProcessId(void *, void *)');
 const clientRect = user.func('bool GetClientRect(void *, void *)');
 const clientToScreen = user.func('bool ClientToScreen(void *, void *)');
+const setDpiContext = user.func('intptr_t SetThreadDpiAwarenessContext(intptr_t)');
+const isMinimized = user.func('int32_t IsIconic(void *)');
 const getStyle = user.func('int32_t GetWindowLongW(void *, int32_t)');
 const setStyle = user.func('int32_t SetWindowLongW(void *, int32_t, int32_t)');
 const placeWindow = user.func('bool SetWindowPos(void *, void *, int32_t, int32_t, int32_t, int32_t, uint32_t)');
 const windowRect = user.func('bool GetWindowRect(void *, void *)');
+const placeOverlayWindow = user.func('int32_t SetWindowPos(void *, intptr_t, int32_t, int32_t, int32_t, int32_t, uint32_t)');
 const pingWindow = user.func('intptr_t SendMessageTimeoutW(void *, uint32_t, uintptr_t, intptr_t, uint32_t, uint32_t, void *)');
 const isAdmin = shell.func('bool IsUserAnAdmin()');
+const queryNotificationState = shell.func('int32_t SHQueryUserNotificationState(void *)');
 const enumWindows = user.func('bool EnumWindows(void *, void *)');
 const windowText = user.func('int32_t GetWindowTextW(void *, void *, int32_t)');
 const windowVisible = user.func('bool IsWindowVisible(void *)');
@@ -60,12 +64,16 @@ function switchMode(target) {
   const original = modeAt(0xffffffff);
   if (!original) throw new Error('Не удалось прочитать текущий режим экрана.');
   if (original.width === target.width && original.height === target.height) return () => {};
-  if (changeMode(null, target.mode, null, 2, null) !== 0 || changeMode(null, target.mode, null, 4, null) !== 0) {
+  // Keep the display position/orientation from Windows, not the enumerated mode.
+  const requested = Buffer.from(target.mode);
+  requested.writeUInt32LE(0x005c0000, 72); // BPP, width, height, refresh rate.
+  if (changeMode(null, requested, null, 2, null) !== 0 || changeMode(null, requested, null, 4, null) !== 0) {
     throw new Error('Windows отклонила временную смену разрешения.');
   }
+  const applied = modeAt(0xffffffff) ?? target;
   return () => {
     const current = modeAt(0xffffffff);
-    if (current?.width === target.width && current.height === target.height &&
+    if (current?.width === applied.width && current.height === applied.height && current.hz === applied.hz &&
         changeMode(null, original.mode, null, 0, null) !== 0) {
       console.warn('FDZL could not restore the previous display mode.');
     }
@@ -93,15 +101,45 @@ function foregroundDayz() {
 
 function dayzCenter() {
   const hwnd = foregroundDayz();
-  if (!hwnd) return null;
+  if (!hwnd || isMinimized(hwnd)) return null;
+  const previous = setDpiContext(-4); // Per-monitor V2; both windows use physical coordinates.
+  try { return clientCenter(hwnd); }
+  finally { if (previous) setDpiContext(previous); }
+}
+
+function clientCenter(hwnd) {
   const rect = Buffer.alloc(16);
-  if (!clientRect(hwnd, rect) || !rect.readInt32LE(8) || !rect.readInt32LE(12)) return null;
+  if (!clientRect(hwnd, rect)) return null;
+  const width = rect.readInt32LE(8);
+  const height = rect.readInt32LE(12);
+  if (width <= 0 || height <= 0) return null;
   const point = Buffer.alloc(8);
   if (!clientToScreen(hwnd, point)) return null;
-  return {
-    x: point.readInt32LE() + Math.floor(rect.readInt32LE(8) / 2),
-    y: point.readInt32LE(4) + Math.floor(rect.readInt32LE(12) / 2),
-  };
+  return { x: point.readInt32LE() + width / 2, y: point.readInt32LE(4) + height / 2, pid: lastPid };
+}
+
+function exclusiveDirect3D() {
+  const state = Buffer.alloc(4);
+  return queryNotificationState(state) === 0 && state.readInt32LE() === 3; // QUNS_RUNNING_D3D_FULL_SCREEN
+}
+
+function positionOverlay(handle, center, raise) {
+  const previous = setDpiContext(-4);
+  try { return placeOverlay(handle, center, raise); }
+  finally { if (previous) setDpiContext(previous); }
+}
+
+function placeOverlay(handle, center, raise) {
+  const hwnd = koffi.decode(handle, 'void *');
+  const bounds = Buffer.alloc(16);
+  if (!hwnd || !windowRect(hwnd, bounds)) return false;
+  const left = bounds.readInt32LE(0);
+  const top = bounds.readInt32LE(4);
+  const x = Math.round(center.x - (bounds.readInt32LE(8) - left) / 2);
+  const y = Math.round(center.y - (bounds.readInt32LE(12) - top) / 2);
+  if (!raise && x === left && y === top) return true;
+  // HWND_TOPMOST; do not resize, activate, or reorder the owner.
+  return Boolean(placeOverlayWindow(hwnd, -1, x, y, 0, 0, 0x0211));
 }
 
 async function fitDayzWindow(width, height) {
@@ -146,4 +184,5 @@ function dismissBattleyeDialog() {
   return dismissed;
 }
 
-module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, fitDayzWindow, isAdmin, dismissBattleyeDialog };
+module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, exclusiveDirect3D, positionOverlay,
+  fitDayzWindow, isAdmin, dismissBattleyeDialog };
