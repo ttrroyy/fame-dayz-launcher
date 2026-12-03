@@ -4,7 +4,7 @@
     xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
     xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
     IgnorableNamespaces="mp uap uap3">
-  <Identity Name="FameDayZLauncher.GameBar" Publisher="CN=Fame DayZ Launcher" Version="1.0.1.0" />
+  <Identity Name="FameDayZLauncher.GameBar" Publisher="CN=Fame DayZ Launcher" Version="1.0.2.0" />
   <mp:PhoneIdentity PhoneProductId="83088d75-5b63-42e8-a9cd-c4d8a2873cf3"
                     PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties>
