@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require('electron');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -54,8 +54,6 @@ let overlayTimer;
 let gameBarTimer;
 let gameBarUpdating = false;
 let gameBarDirty = false;
-let liveSwitchQueued = false;
-let lastExternalMode = 'overlay';
 let overlayReady = false;
 let overlayRaisedAt = 0;
 let overlayRetryAt = 0;
@@ -422,7 +420,6 @@ async function setCrosshairDesign(design, crosshairFile) {
     throw error;
   }
   crosshair = design;
-  if (design.mode !== 'reshade') lastExternalMode = design.mode;
   if (!liveSession) return { design, notice: await updateCrosshairSession(previous) };
 
   gameCrosshair = liveSession;
@@ -430,35 +427,6 @@ async function setCrosshairDesign(design, crosshairFile) {
   configureOverlay();
   redrawOverlay();
   return { design, notice: reloadShader ? 'crosshairReloadReshade' : '' };
-}
-
-function registerCrosshairShortcut(crosshairFile) {
-  const switchMode = selectMode => {
-    if (liveSwitchQueued || !launchOptions.crosshairEnabled || !desktop.dayzCenter()) return;
-    liveSwitchQueued = true;
-    queueCrosshairSettings(async () => {
-      const mode = selectMode();
-      if (!mode || !desktop.dayzCenter()) return;
-      if (mode === 'gamebar') {
-        const status = await gameBar.status();
-        if (!status?.gameBar || !status.running || !status.pinned || !status.clickThrough) {
-          launchProgress('crosshairGameBarNotReady');
-          return;
-        }
-        if (!desktop.dayzCenter()) return;
-      }
-      const result = await setCrosshairDesign({ ...crosshair, mode }, crosshairFile);
-      if (!window.isDestroyed()) window.webContents.send('crosshair-changed', result.design);
-      launchProgress(result.notice || { gamebar: 'crosshairModeGameBar', overlay: 'crosshairModeOverlay',
-        reshade: 'crosshairModeReshade' }[mode]);
-    }).catch(error => launchProgress('crosshairSwitchFailed', error.message))
-      .finally(() => { liveSwitchQueued = false; });
-  };
-  const overlayKey = globalShortcut.register('Ctrl+Alt+F9', () => switchMode(() =>
-    crosshair.mode === 'reshade' ? null : crosshair.mode === 'gamebar' ? 'overlay' : 'gamebar'));
-  const reshadeKey = globalShortcut.register('Ctrl+Alt+F10', () => switchMode(() =>
-    crosshair.mode === 'reshade' ? lastExternalMode : launchOptions.reshadeFix ? 'reshade' : null));
-  if (!overlayKey || !reshadeKey) launchProgress('crosshairShortcutBusy');
 }
 
 async function launchGame(prepare, password) {
@@ -885,7 +853,6 @@ app.whenReady().then(async () => {
   launchOptions = { splash: true, threads: 8, ...savedLaunchOptions,
     profile: typeof savedProfile === 'string' && savedProfile.trim() || 'Survivor' };
   crosshair = availableDesign(crosshair, launchOptions.reshadeFix);
-  if (crosshair.mode !== 'reshade') lastExternalMode = crosshair.mode;
   directory = await validInstall(saved?.directory) ? normalizeInstallPath(saved.directory) : await findDayz();
   window = new BrowserWindow({
     width: 1320, height: 820, minWidth: 730, minHeight: 460,
@@ -1255,7 +1222,6 @@ app.whenReady().then(async () => {
 
   window.once('ready-to-show', () => window.show());
   await window.loadFile(path.join(__dirname, 'index.html'));
-  registerCrosshairShortcut(crosshairFile);
   await queueCrosshairSettings(async () => {
     if (!await gameFilesInUse()) await restoreCrosshairDll();
   });
@@ -1276,7 +1242,6 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit());
 process.once('exit', restoreDisplay);
 app.on('will-quit', () => {
-  globalShortcut.unregisterAll();
   restoreDisplay();
   if (!refresh && !modRequests.size) steam?.close();
 });

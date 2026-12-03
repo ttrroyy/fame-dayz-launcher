@@ -1252,11 +1252,6 @@ function syncCrosshairMode() {
   showCrosshairDesign(FDZLCrosshair.availableDesign(crosshairDesign, options.reshadeFix));
 }
 
-api.onCrosshairChanged(design => {
-  const unsaved = savedCrosshair && JSON.stringify(crosshairDesign) !== JSON.stringify(savedCrosshair);
-  savedCrosshair = design;
-  showCrosshairDesign(unsaved ? { ...crosshairDesign, mode: design.mode } : design);
-});
 async function updateCrosshairModeLock() {
   if (checkingCrosshairMode) return;
   checkingCrosshairMode = true;
