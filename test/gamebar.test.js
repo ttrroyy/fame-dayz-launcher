@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const process = require('node:process');
 const child = require('node:child_process');
-const { mkdir, mkdtemp, readFile, rm } = require('node:fs/promises');
+const { mkdir, mkdtemp, readFile, rm, utimes, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { availableDesign, normalize, presets, rasterSize, svg } = require('../src/crosshair');
@@ -35,6 +35,13 @@ test('Game Bar receives the same SVG as the external overlay and hides after foc
   const read = name => readFile(path.join(folder, name), 'utf8');
   await gameBar.update(normalize({ mode: 'gamebar' }), true);
   await mkdir(folder, { recursive: true });
+  assert.deepEqual(await gameBar.status(), { gameBar: true, widget, running: false });
+  const statusFile = path.join(folder, 'widget-status.json');
+  await writeFile(statusFile, '{"pinned":true,"clickThrough":false}');
+  assert.deepEqual(await gameBar.status(), { gameBar: true, widget, running: true, pinned: true, clickThrough: false });
+  const stale = new Date(Date.now() - 10_000);
+  await utimes(statusFile, stale, stale);
+  assert.deepEqual(await gameBar.status(), { gameBar: true, widget, running: false });
 
   const layers = [{ pixels: 'ff550080' + '00000000'.repeat(rasterSize ** 2 - 1) }];
   for (const preset of [...Object.values(presets), { layers }]) {

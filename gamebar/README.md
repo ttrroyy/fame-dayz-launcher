@@ -10,3 +10,12 @@ Game Bar hosts a UWP widget registered with Windows. FDZL writes the same SVG us
 4. In FDZL, enable the crosshair, choose **Xbox Game Bar** and save. In DayZ press **Win+G**, open **FDZL Crosshair** from the Widget Menu, center and pin it, and enable Game Bar click-through. Windows Settings → Apps can remove the widget independently of FDZL.
 
 Game Bar must be able to appear over the game. If Win+G does not work in a given exclusive fullscreen session, use borderless mode. The launcher checks package installation; pinning and click-through are controlled in Game Bar.
+
+## Установка тестового виджета из GitHub Actions
+
+1. Распакуйте артефакт `FDZL-Game-Bar-widget-preview-x64` целиком. Запустите `Add-AppDevPackage.ps1` через «Выполнить с помощью PowerShell». Если Windows запрашивает подтверждение, проверьте, что это тестовый сертификат `Fame DayZ Launcher` из того же архива.
+2. Запустите FDZL, выберите **Xbox Game Bar**, включите прицел и сохраните настройки. Запустите DayZ под той же учётной записью Windows.
+3. Нажмите **Win+G**, выберите **FDZL Crosshair** в меню виджетов. Перетащите виджет, чтобы прицел совпал с центром экрана, нажмите кнопку закрепления и включите сквозные клики в Xbox Game Bar. Статусы видны в настройке режима прицела FDZL.
+4. Нажмите **Win+G** ещё раз: панель закроется, а закреплённый прицел останется, пока активна DayZ. Виджет можно удалить отдельно через «Параметры → Приложения → FDZL Crosshair».
+
+Тестовый пакет подписан короткоживущим сертификатом конкретной сборки; это не выпуск Microsoft Store. Если Game Bar не появляется по Win+G поверх игры, виджет тоже не сможет отрисоваться в этом режиме.

@@ -1213,27 +1213,39 @@ function updateCrosshairModeOptions() {
   }
   show('crosshair-windowed-tip', crosshairDesign.mode === 'overlay');
   show('gamebar-setup', crosshairDesign.mode === 'gamebar');
+  if (crosshairDesign.mode !== 'gamebar') $('gamebar-setup').open = false;
 }
 
-async function refreshGameBarStatus() {
+async function refreshGameBarStatus(refresh = false) {
   const button = $('gamebar-refresh');
+  if (button.disabled) return;
   button.disabled = true;
   try {
-    const status = await api.gameBarStatus();
+    const status = await api.gameBarStatus(refresh);
     label('gamebar-status', tr(!status ? 'gameBarUnknown' : !status.gameBar ? 'gameBarMissing' :
       !status.widget ? 'gameBarWidgetMissing' : 'gameBarWidgetInstalled'));
     $('gamebar-open').disabled = !status?.gameBar;
+    show('gamebar-checklist', Boolean(status?.widget));
+    label('gamebar-running', tr(status?.running ? 'gameBarRunning' : 'gameBarNotRunning'));
+    label('gamebar-pinned', tr(status?.pinned ? 'gameBarPinned' : 'gameBarNotPinned'));
+    label('gamebar-click-through', tr(status?.clickThrough ? 'gameBarClickThrough' : 'gameBarNoClickThrough'));
   } catch (error) {
     label('gamebar-status', readable(error));
+    show('gamebar-checklist', false);
   } finally {
     button.disabled = false;
   }
 }
 
+let gameBarStatusTimer;
 $('gamebar-setup').addEventListener('toggle', () => {
-  if ($('gamebar-setup').open) refreshGameBarStatus();
+  clearInterval(gameBarStatusTimer);
+  if ($('gamebar-setup').open) {
+    refreshGameBarStatus(true);
+    gameBarStatusTimer = setInterval(refreshGameBarStatus, 1500);
+  }
 });
-$('gamebar-refresh').onclick = refreshGameBarStatus;
+$('gamebar-refresh').onclick = () => refreshGameBarStatus(true);
 $('gamebar-open').onclick = () => api.openGameBar().catch(error => label('gamebar-status', readable(error)));
 
 function syncCrosshairMode() {

@@ -48,6 +48,8 @@ namespace Fdzl.GameBar
         private readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         private readonly StorageFolder folder = ApplicationData.Current.LocalFolder;
         private DateTimeOffset imageModified;
+        private DateTimeOffset nextStatus;
+        private StorageFile statusFile;
         private bool updating;
         private bool closed;
 
@@ -62,10 +64,21 @@ namespace Fdzl.GameBar
 
         private async void Refresh(object sender, object args)
         {
-            if (updating || closed || !widget.Visible) return;
+            if (updating || closed) return;
             updating = true;
             try
             {
+                var now = DateTimeOffset.UtcNow;
+                if (now >= nextStatus)
+                {
+                    nextStatus = now.AddSeconds(1);
+                    if (statusFile == null)
+                        statusFile = await folder.CreateFileAsync("widget-status.json", CreationCollisionOption.OpenIfExists);
+                    var state = "{\"pinned\":" + (widget.Pinned ? "true" : "false") +
+                        ",\"clickThrough\":" + (widget.ClickThroughEnabled ? "true" : "false") + "}";
+                    await FileIO.WriteTextAsync(statusFile, state);
+                }
+                if (!widget.Visible) return;
                 var lease = await folder.TryGetItemAsync("dayz-active");
                 bool foreground = widget.GameBarDisplayMode == XboxGameBarDisplayMode.Foreground;
                 bool active = lease != null && DateTimeOffset.UtcNow -

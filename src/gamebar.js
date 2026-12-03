@@ -1,5 +1,5 @@
 const { execFile } = require('node:child_process');
-const { rm, writeFile } = require('node:fs/promises');
+const { readFile, rm, stat, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { replaceCrosshairFile } = require('./crosshair-session');
@@ -11,6 +11,10 @@ let stateQuery;
 let expires = 0;
 let folder;
 let lastDesign;
+
+function localState(widget) {
+  return widget && process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Packages', widget, 'LocalState');
+}
 
 function installation(refresh = false) {
   if (!refresh && stateQuery && Date.now() < expires) return stateQuery;
@@ -36,8 +40,8 @@ function installation(refresh = false) {
 async function update(design, active) {
   if (design) {
     const state = await installation();
-    if (!state?.widget || !process.env.LOCALAPPDATA) return;
-    const next = path.join(process.env.LOCALAPPDATA, 'Packages', state.widget, 'LocalState');
+    const next = localState(state?.widget);
+    if (!next) return;
     if (folder !== next) lastDesign = undefined;
     folder = next;
   }
@@ -57,4 +61,24 @@ async function update(design, active) {
   if (!design) folder = undefined;
 }
 
-module.exports = { installation, update };
+async function status(refresh = false) {
+  const installed = await installation(refresh);
+  const folder = localState(installed?.widget);
+  if (!folder) return installed;
+  const file = path.join(folder, 'widget-status.json');
+  try {
+    const info = await stat(file);
+    if (Date.now() - info.mtimeMs < 3500 && info.size < 256) {
+      const { pinned, clickThrough } = JSON.parse(await readFile(file, 'utf8'));
+      if (typeof pinned === 'boolean' && typeof clickThrough === 'boolean') {
+        return { ...installed, running: true, pinned, clickThrough };
+      }
+    }
+  } catch (error) {
+    // The widget may be starting or rewriting its status.
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+  }
+  return { ...installed, running: false };
+}
+
+module.exports = { installation, status, update };
