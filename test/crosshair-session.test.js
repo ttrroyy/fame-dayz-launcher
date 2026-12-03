@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
-const { crosshairSession, changeCrosshairSession, overlayDesign } = require('../src/crosshair-session');
-const { generateShader, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('../src/crosshair-reshade');
+const { crosshairSession, overlayDesign } = require('../src/crosshair-session');
+const { generateShader, shaderIsEnabled, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('../src/crosshair-reshade');
 const { fromStored, legacyGeometry, normalize, presets, svg } = require('../src/crosshair');
 
 const design = mode => ({ mode, size: 4 });
@@ -53,22 +53,12 @@ test('all crosshair shapes produce valid render parameters at minimum and maximu
   }
 });
 
-test('an overlay can be changed and disabled while native mode changes wait', () => {
+test('switching overlay and Game Bar never enables the external window in both modes', () => {
   const overlay = design('overlay');
-  const edited = { ...overlay, size: 8 };
-  let active = crosshairSession(overlay, true);
-  active = changeCrosshairSession(active, crosshairSession(edited, true), true);
-  assert.equal(active.overlay, edited);
-  const next = crosshairSession(design('gamebar'), true);
-  assert.deepEqual(changeCrosshairSession(active, next, true), { native: null, overlay: edited });
-  assert.deepEqual(changeCrosshairSession(active, next, false), { native: null, overlay: null });
-});
-
-test('a native crosshair stays in place until DayZ exits, without drawing a second overlay', () => {
-  const active = crosshairSession(design('reshade'), true);
-  const overlay = design('overlay');
-  assert.deepEqual(changeCrosshairSession(active, crosshairSession(overlay, true), true), active);
-  assert.deepEqual(changeCrosshairSession(active, crosshairSession(overlay, false), false), active);
+  const gameBar = design('gamebar');
+  assert.equal(overlayDesign(overlay, true, crosshairSession(overlay, true)), overlay);
+  assert.equal(overlayDesign(gameBar, true, crosshairSession(gameBar, true)), null);
+  assert.equal(overlayDesign(overlay, true, crosshairSession(overlay, true)), overlay);
 });
 
 test('reloading the FDZL ReShade effect supports disabling it without removing the shader', async t => {
@@ -85,11 +75,13 @@ test('reloading the FDZL ReShade effect supports disabling it without removing t
   assert.match(initial, /technique fdzlCrosshair < enabled = true; nosave = true; >/u);
   assert.match(initial, /#define XHAIR_SIZE 44\r?\n/u);
   assert.match(initial, /#define XHAIR_STRETCH 100\r?\n/u);
+  assert.equal(await shaderIsEnabled(directory), true);
   assert.doesNotMatch(initial, /\b(?:undefined|NaN)\b/u);
   await updateReshadeCrosshair(directory, { ...effect, size: 9 }, false);
   const disabled = await readFile(shader, 'utf8');
   assert.match(disabled, /#define XHAIR_SIZE 9\r?\n/u);
   assert.match(disabled, /#define XHAIR_OPACITY 0\.0000/u);
+  assert.equal(await shaderIsEnabled(directory), false);
   await updateReshadeCrosshair(directory, effect, true);
   assert.match(await readFile(shader, 'utf8'), /#define XHAIR_OPACITY 0\.8000/u);
   await writeFile(shader, 'an unrelated shader');

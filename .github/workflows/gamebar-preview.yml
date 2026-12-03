@@ -31,10 +31,13 @@ jobs:
           if (!$package) { throw 'The packaged widget was not found.' }
           $signed = Get-AuthenticodeSignature -FilePath $package.FullName
           if ($signed.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Unexpected widget signer.' }
+          $publicCert = @(Get-ChildItem $package.DirectoryName -Filter '*.cer' -File)
+          if ($publicCert.Count -ne 1 -or [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($publicCert[0].FullName).Thumbprint -ne $cert.Thumbprint) {
+            throw 'The sideload installer requires exactly one matching public certificate.'
+          }
           New-Item -ItemType Directory -Path widget-preview | Out-Null
           Copy-Item (Join-Path $package.DirectoryName '*') widget-preview -Recurse
           Copy-Item gamebar/README.md widget-preview
-          Export-Certificate -Cert $cert -FilePath widget-preview/FDZL-Preview.cer | Out-Null
       - uses: actions/upload-artifact@v4
         with:
           name: FDZL-Game-Bar-widget-preview-x64

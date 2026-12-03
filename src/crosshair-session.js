@@ -8,13 +8,6 @@ function crosshairSession(design, enabled) {
   };
 }
 
-function changeCrosshairSession(active, desired, enabled) {
-  return {
-    native: active.native,
-    overlay: active.native || !enabled ? null : desired.overlay || active.overlay,
-  };
-}
-
 function overlayDesign(design, enabled, session) {
   if (!enabled || design.mode !== 'overlay' || session?.native) return null;
   const current = session ? session.overlay : design;
@@ -35,4 +28,4 @@ async function replaceCrosshairFile(target, content) {
   }
 }
 
-module.exports = { crosshairSession, changeCrosshairSession, overlayDesign, replaceCrosshairFile };
+module.exports = { crosshairSession, overlayDesign, replaceCrosshairFile };

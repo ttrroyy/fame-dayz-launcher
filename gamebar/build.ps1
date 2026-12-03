@@ -41,7 +41,7 @@ try {
 }
 
 $buildArgs = @('/restore', '/verbosity:minimal', '/p:Configuration=Release', '/p:Platform=x64', '/p:UapAppxPackageBuildMode=SideloadOnly',
-    '/p:GenerateAppxPackageOnBuild=true', '/p:GenerateTestArtifacts=true')
+    '/p:GenerateAppxPackageOnBuild=true', '/p:GenerateTestArtifacts=true', '/p:AppxLogTelemetryFromSideloadingScript=false')
 if ($CertificateThumbprint) {
     if ($CertificateThumbprint -notmatch '^[A-Fa-f0-9]{40}$') { throw 'Invalid certificate thumbprint.' }
     $buildArgs += '/p:AppxPackageSigningEnabled=true', "/p:PackageCertificateThumbprint=$CertificateThumbprint"

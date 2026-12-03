@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   installation: () => request('installation'),
   displayModes: () => request('display-modes'),
   crosshair: () => request('crosshair'),
+  onCrosshairChanged: callback => ipcRenderer.on('crosshair-changed', (_event, design) => callback(design)),
   crosshairModeLocked: () => request('crosshair-mode-locked'),
   gameBarStatus: refresh => request('gamebar-status', refresh === true),
   openGameBar: () => request('gamebar-open'),

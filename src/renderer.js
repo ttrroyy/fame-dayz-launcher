@@ -978,9 +978,8 @@ function settingsValues() {
 }
 
 function settingsChanged() {
-  const repairEnabled = $('repair-battleye').checked;
-  $('reshade-fix').disabled = !repairEnabled || !reshadeState || reshadeState === 'none';
-  if (!repairEnabled || reshadeState === 'none') $('reshade-fix').checked = false;
+  $('reshade-fix').disabled = !reshadeState || reshadeState === 'none';
+  if (reshadeState === 'none') $('reshade-fix').checked = false;
   $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
   const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length &&
@@ -1252,6 +1251,12 @@ function syncCrosshairMode() {
   if (savedCrosshair) savedCrosshair = FDZLCrosshair.availableDesign(savedCrosshair, options.reshadeFix);
   showCrosshairDesign(FDZLCrosshair.availableDesign(crosshairDesign, options.reshadeFix));
 }
+
+api.onCrosshairChanged(design => {
+  const unsaved = savedCrosshair && JSON.stringify(crosshairDesign) !== JSON.stringify(savedCrosshair);
+  savedCrosshair = design;
+  showCrosshairDesign(unsaved ? { ...crosshairDesign, mode: design.mode } : design);
+});
 async function updateCrosshairModeLock() {
   if (checkingCrosshairMode) return;
   checkingCrosshairMode = true;

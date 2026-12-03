@@ -11,6 +11,7 @@ let stateQuery;
 let expires = 0;
 let folder;
 let lastDesign;
+let lastActive = false;
 
 function localState(widget) {
   return widget && process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Packages', widget, 'LocalState');
@@ -20,7 +21,7 @@ function installation(refresh = false) {
   if (!refresh && stateQuery && Date.now() < expires) return stateQuery;
   const system = process.env.SystemRoot || 'C:\\Windows';
   const powershell = path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  expires = Date.now() + 15000;
+  expires = Date.now() + 60000;
   stateQuery = exec(powershell, ['-NoProfile', '-NonInteractive', '-Command',
     `$ErrorActionPreference = 'Stop'; Get-AppxPackage -Name Microsoft.XboxGamingOverlay | Select-Object -First 1 -ExpandProperty PackageFamilyName; ` +
     `Get-AppxPackage -Name ${widgetName} | Select-Object -First 1 -ExpandProperty PackageFamilyName`],
@@ -42,7 +43,10 @@ async function update(design, active) {
     const state = await installation();
     const next = localState(state?.widget);
     if (!next) return;
-    if (folder !== next) lastDesign = undefined;
+    if (folder !== next) {
+      lastDesign = undefined;
+      lastActive = true;
+    }
     folder = next;
   }
   if (!folder) return;
@@ -52,8 +56,9 @@ async function update(design, active) {
     if (design && design !== lastDesign) await replaceCrosshairFile(image, svg(design));
     if (!design) await rm(image, { force: true });
     if (active && design) await writeFile(lease, '');
-    else await rm(lease, { force: true });
+    else if (lastActive || !design) await rm(lease, { force: true });
     lastDesign = design;
+    lastActive = Boolean(active && design);
   } catch (error) {
     lastDesign = undefined;
     if (error.code !== 'ENOENT') throw error;
