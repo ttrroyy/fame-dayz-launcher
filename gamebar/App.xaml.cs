@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Gaming.XboxGameBar;
 using Windows.ApplicationModel.Activation;
 using Windows.Storage;
@@ -52,6 +53,9 @@ namespace Fdzl.GameBar
         private StorageFile statusFile;
         private bool updating;
         private bool closed;
+        private bool wasVisible;
+        private bool wasForeground;
+        private bool wasActive;
 
         public CrosshairView(XboxGameBarWidget widget)
         {
@@ -78,11 +82,25 @@ namespace Fdzl.GameBar
                         ",\"clickThrough\":" + (widget.ClickThroughEnabled ? "true" : "false") + "}";
                     await FileIO.WriteTextAsync(statusFile, state);
                 }
-                if (!widget.Visible) return;
+                if (!widget.Visible)
+                {
+                    wasVisible = false;
+                    return;
+                }
                 var lease = await folder.TryGetItemAsync("dayz-active");
                 bool foreground = widget.GameBarDisplayMode == XboxGameBarDisplayMode.Foreground;
                 bool active = lease != null && DateTimeOffset.UtcNow -
                     (await lease.GetBasicPropertiesAsync()).DateModified < TimeSpan.FromSeconds(4);
+                bool center = !wasVisible || (foreground && !wasForeground) || (active && !wasActive);
+                wasVisible = true;
+                wasForeground = foreground;
+                wasActive = active;
+                if (center)
+                {
+                    try { await widget.CenterWindowAsync(); }
+                    catch (COMException) { /* Game Bar can reject a move during a display transition. */ }
+                    if (closed) return;
+                }
                 image.Visibility = foreground || active ? Visibility.Visible : Visibility.Collapsed;
                 if (image.Visibility == Visibility.Collapsed) return;
 
