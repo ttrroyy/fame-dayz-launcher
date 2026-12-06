@@ -10,7 +10,7 @@ async function build() {
   try {
     const fix = path.join(staging, 'fix');
     await mkdir(fix);
-    for (const archive of ['BattlEye.zip', 'Shaders.zip']) {
+    for (const archive of ['BattlEye.zip', 'Shaders.zip', 'fdzl_crosshair.dll', 'fdzl_inject.exe']) {
       await copyFile(path.join(root, 'fix', archive), path.join(fix, archive));
     }
 
