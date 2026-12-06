@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
-const { readFile, rename, rm, writeFile } = require('node:fs/promises');
+const { mkdir, readFile, rename, rm, writeFile } = require('node:fs/promises');
+const { dirname } = require('node:path');
 
 function videoSettings(output, { width, height }) {
   const windowed = output === 'windowed';
@@ -57,10 +58,17 @@ async function replace(file, text) {
 
 async function prepareGameVideo(file, output, mode) {
   const original = await readFile(file, 'latin1').catch(error => {
-    if (error.code === 'ENOENT') throw new Error('DayZ ещё не создала DayZ.cfg. Запустите игру один раз с обычными настройками.');
+    if (error.code === 'ENOENT') return null;
     throw error;
   });
   const overrides = videoSettings(output, mode);
+  if (original === null) {
+    // No DayZ.cfg yet: create it with the requested settings instead of forcing a first game run.
+    // Keep it afterwards (no restore) so DayZ reads these values and only expands the file.
+    await mkdir(dirname(file), { recursive: true });
+    await replace(file, configWithSettings('', overrides));
+    return async () => {};
+  }
   const updated = configWithSettings(original, overrides);
   if (updated === original) return async () => {};
   await replace(file, updated);

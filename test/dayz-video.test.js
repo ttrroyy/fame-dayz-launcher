@@ -7,6 +7,18 @@ const { prepareGameVideo, videoConfig } = require('../src/dayz-video');
 
 const mode = { width: 1920, height: 1080 };
 
+test('a missing DayZ.cfg is created with the requested settings and kept afterwards', async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'fdzl-video-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'nested', 'DayZ.cfg');
+  const undo = await prepareGameVideo(file, 'windowed', mode);
+  const created = await readFile(file, 'latin1');
+  assert.match(created, /WindowedMode=3;/);
+  assert.match(created, /Resolution_W=1920;/);
+  await undo();
+  assert.equal(await readFile(file, 'latin1'), created);
+});
+
 test('fullscreen override updates display and render dimensions without touching window bounds', () => {
   const updated = videoConfig('Windowed=1;\r\nWindowWidth=800;\r\n', 'fullscreen', mode);
   assert.equal(updated, 'Windowed=0;\r\nWindowWidth=800;\r\nWindowedMode=0;\r\n' +

@@ -431,8 +431,12 @@ function serverRow(server) {
   return row;
 }
 
+function modBusy(mod) {
+  return libraryState.get(mod.id) === 'download' || mod.updating;
+}
+
 function modState(mod) {
-  return tr(libraryState.get(mod.id) === 'download' || mod.updating ? 'loading' :
+  return tr(modBusy(mod) ? 'loading' :
     mod.installed ? 'installed' : mod.subscribed ? 'subscribed' : 'missing');
 }
 
@@ -453,15 +457,17 @@ function renderModDownload(row, mod) {
   state.textContent = progress ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod);
   state.title = state.textContent;
   row.style.setProperty('--mod-progress', progress ? 100 * progress.downloaded / progress.total + '%' : '0%');
+  // Dim only brand-new downloads; updates of installed mods stay at full brightness.
+  row.classList.toggle('mod-new', modBusy(mod) && !mod.installed);
 }
 
 api.onWorkshopProgress((id, progress) => {
-  if (libraryState.get(id) !== 'download') return;
+  const mod = library.find(item => item.id === id);
+  if (!mod) return;
   if (progress) workshopProgress.set(id, progress);
   else workshopProgress.delete(id);
   const row = $('library').querySelector('tr[data-id="' + CSS.escape(id) + '"]');
-  const mod = library.find(item => item.id === id);
-  if (row && mod) renderModDownload(row, mod);
+  if (row) renderModDownload(row, mod);
 });
 
 function showPickedCount() {
@@ -912,8 +918,9 @@ async function refresh() {
 
 function updateLibrary() {
   const query = $('mod-search').value.trim().toLowerCase();
+  const tier = mod => pickedMods.has(mod.id) ? 0 : modBusy(mod) ? 1 : 2;
   visibleMods = library.filter(mod => !query || (mod.name + ' ' + mod.id).toLowerCase().includes(query))
-    .sort((a, b) => Number(pickedMods.has(b.id)) - Number(pickedMods.has(a.id)) || collator.compare(a.name, b.name));
+    .sort((a, b) => tier(a) - tier(b) || collator.compare(a.name, b.name));
   label('library-count', tr('modCount', fmt(visibleMods.length)));
   const noMatches = Boolean(query || library.length);
   label('library-title', tr('noMatches'));
@@ -1679,7 +1686,7 @@ api.onLaunchProgress((stage, detail) => {
 api.onGameExited(() => {
   if (!stoppingGame) logLaunch(tr('dayzStopped'));
 });
-async function runLaunch({ id, address, password, picked, installFirst = false, installOnly = false }) {
+async function runLaunch({ id, address, password, picked, favorite = false, installFirst = false, installOnly = false }) {
   if (joining || stoppingGame) return;
   const job = { cancelled: false, stopRequested: false };
   activeLaunch = job;
@@ -1721,6 +1728,14 @@ async function runLaunch({ id, address, password, picked, installFirst = false, 
       show('cancel-join', false);
       log('modsReady');
       if (installOnly) return;
+    }
+    if (favorite) {
+      if (!id) id = await api.resolveDirect(address).catch(() => null);
+      if (id && !favorites.has(id)) {
+        favorites.add(id);
+        localStorage.setItem('fdzl-favorites', JSON.stringify([...favorites]));
+        updateServerList();
+      }
     }
     log('launching');
     if (id) {
@@ -1795,8 +1810,9 @@ $('direct-form').onsubmit = event => {
     label('direct-status', tr('invalidAddress'));
     return;
   }
+  const favorite = $('direct-favorite').checked;
   $('direct-dialog').close();
-  runLaunch({ address, password: address.password,
+  runLaunch({ address, password: address.password, favorite,
     installFirst: action !== 'picked', installOnly: action === 'install', picked: action === 'picked' ? [...pickedMods] : null });
 };
 $('direct-dialog').addEventListener('close', () => {
@@ -1857,7 +1873,12 @@ window.addEventListener('resize', () => {
 });
 setInterval(() => {
   if (pendingMods && !requestingMods) loadMods();
-  if (serverTab()) paintMeasuredPings();
+  if (serverTab()) {
+    if (queuedRows && !scrolling) scheduleCatalogPaint();
+    paintMeasuredPings();
+  }
+  // Repaint if an update churn left the active list blank while rows exist.
+  else if (tab === 'mods' && visibleMods.length && !$('library').querySelector('tr[data-id]')) paint('mods', true);
   scheduleVisibleDetails();
 }, 2000);
 api.onAutomaticPing(allowed => {

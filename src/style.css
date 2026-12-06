@@ -208,6 +208,7 @@ td.row-actions { padding-inline: 3px; white-space: nowrap; text-align: center; }
   transition: background-size .25s ease;
 }
 .library .click-row:hover { background-color: #222225; }
+.library .click-row.mod-new { opacity: .55; }
 .mod-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty { text-align: center; padding: 55px 15px 20px; }
 .empty h2, .dialog-head h2 { font-size: 21px; margin-bottom: 5px; }
@@ -400,6 +401,8 @@ dialog form { display: grid; gap: 12px; }
 .mod-accordion[open] summary .icon { transform: rotate(180deg); }
 .direct-fields { display: grid; grid-template-columns: minmax(0, 1fr) 95px; gap: 10px; }
 #direct-form label { display: grid; gap: 5px; }
+#direct-form label.direct-favorite { display: flex; align-items: center; gap: 7px; }
+#direct-form label.direct-favorite input { width: auto; }
 #direct-form input { width: 100%; }
 #direct-status:empty { display: none; }
 #join-status:empty, #settings-status:empty { display: none; }

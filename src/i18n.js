@@ -224,6 +224,7 @@ const strings = {
   favorites: ['Только избранные', 'Favorites only', 'Лише обрані'],
   favorite: ['☆ В избранное', '☆ Add favorite', '☆ До обраного'],
   favorited: ['★ В избранном', '★ Favorited', '★ В обраному'],
+  addFavorite: ['Добавить в избранное', 'Add to favorites', 'Додати до обраного'],
   played: ['Ранее играл', 'Played on', 'Грав раніше'],
   playedShort: ['Играл', 'Played', 'Грав'],
   withPlayers: ['С игроками', 'Has players', 'Є гравці'],
