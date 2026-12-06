@@ -7,7 +7,7 @@
   --muted: #a6a6ae;
   --ink: #f0f0f1;
   --row-height: 40px;
-  font: 13px "Bahnschrift", "Segoe UI", sans-serif;
+  font: 13px "Bahnschrift", "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI Historic", sans-serif;
   color: var(--ink);
   background: var(--base);
 }

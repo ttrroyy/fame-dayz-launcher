@@ -27,8 +27,8 @@ let visibleRows = [];
 let pendingPingRows = [];
 let library = [];
 let visibleMods = [];
-let sort = 'players';
-let descending = true;
+let sort = 'name';
+let descending = false;
 let tab = 'servers';
 let tabReadyAt = 0;
 let tabWorkTimer;
@@ -100,8 +100,8 @@ function restoreFilters() {
   $('search').value = values.search || '';
   const filtered = Boolean(values.search?.trim()) || [...filterIds, ...checkIds].some(id => values[id]);
   const savedSort = filtered && document.querySelector('[data-sort="' + CSS.escape(values.sort || '') + '"]');
-  sort = savedSort ? values.sort : 'players';
-  descending = savedSort ? values.descending ?? true : true;
+  sort = savedSort ? values.sort : 'name';
+  descending = savedSort ? values.descending ?? false : false;
   for (const column of document.querySelectorAll('th[aria-sort]')) column.removeAttribute('aria-sort');
   document.querySelector('[data-sort="' + sort + '"]').parentElement.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
   if (collator) updateOptions();
@@ -748,6 +748,34 @@ async function refreshOne(server, control) {
     label('server-counts', server.name + ' · ' + readable(error));
   } finally {
     control.disabled = false;
+  }
+}
+
+let refreshingVisible = false;
+let lastVisibleRefresh = 0;
+// Re-query players and ping for the rows on screen so they are fresh the moment the window regains focus.
+async function refreshVisibleServers() {
+  if (refreshingVisible || refreshing || !serverTab() || !rows.length) return;
+  if (Date.now() - lastVisibleRefresh < 800) return;
+  const scroll = $('server-scroll');
+  const offset = Math.max(0, Math.floor(scroll.scrollTop / rowHeight));
+  const limit = Math.ceil(scroll.clientHeight / rowHeight) + 1;
+  const inView = visibleRows.slice(offset, offset + limit).filter(row => !row.offline);
+  if (selected && $('server-dialog').open && !selected.offline) inView.unshift(selected);
+  const targets = inView.slice(0, Math.min(16, options.threads || 8));
+  if (!targets.length) return;
+  refreshingVisible = true;
+  lastVisibleRefresh = Date.now();
+  const cycle = catalogCycle;
+  try {
+    const refreshed = new Map();
+    await Promise.all(targets.map(async row => {
+      const latest = await api.refreshServer(row.id).catch(() => null);
+      if (latest && cycle === catalogCycle) refreshed.set(latest.id, { ...latest, pingCheckedAt: Date.now() });
+    }));
+    if (refreshed.size && cycle === catalogCycle) applyServerDetails(refreshed, []);
+  } finally {
+    refreshingVisible = false;
   }
 }
 
@@ -1822,6 +1850,7 @@ for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('sc
   if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
 }, { passive: true });
 window.addEventListener('focus', () => { if (tab === 'mods' && Date.now() >= tabReadyAt) loadLibrary(); });
+window.addEventListener('focus', refreshVisibleServers);
 window.addEventListener('resize', () => {
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
