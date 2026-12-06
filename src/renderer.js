@@ -40,6 +40,7 @@ let joinState;
 let revision = 0;
 let directory;
 let options = {};
+let admin = false;
 let settingsBaseline;
 let reshadeState = 'none';
 let currentReshadeHotkey;
@@ -1211,9 +1212,32 @@ function updateCrosshairModeOptions() {
     option.disabled = crosshairModeLocked ? mode !== selectedMode : mode === 'reshade' && !options.reshadeFix;
   }
   show('crosshair-windowed-tip', crosshairDesign.mode === 'overlay');
+  show('overlay-admin', crosshairDesign.mode === 'overlay');
+  show('hooks-warning', crosshairDesign.mode === 'hooks');
+  if (crosshairDesign.mode === 'overlay') updateOverlayAdmin();
   show('gamebar-setup', crosshairDesign.mode === 'gamebar');
   if (crosshairDesign.mode !== 'gamebar') $('gamebar-setup').open = false;
 }
+
+function updateOverlayAdmin() {
+  label('overlay-admin-status', tr(admin ? 'overlayAdminActive' : 'overlayAdminInactive'));
+  show('overlay-admin-enable', !admin);
+}
+
+$('overlay-admin-enable').onclick = async () => {
+  const button = $('overlay-admin-enable');
+  button.disabled = true;
+  label('overlay-admin-status', '');
+  try {
+    const result = await api.relaunchAdmin();
+    admin = Boolean(result.admin);
+    updateOverlayAdmin();
+  } catch (error) {
+    label('overlay-admin-status', readable(error));
+  } finally {
+    button.disabled = false;
+  }
+};
 
 async function refreshGameBarStatus(refresh = false) {
   const button = $('gamebar-refresh');
@@ -1826,6 +1850,7 @@ restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
+  admin = Boolean(result.admin);
   syncCrosshairMode();
   automaticPingAllowed ??= result.automaticPing;
   const cached = await api.cachedCatalog();

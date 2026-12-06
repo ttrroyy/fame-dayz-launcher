@@ -1,0 +1,3 @@
+LIBRARY fdzl_crosshair
+EXPORTS
+    FDZLGetVersion

@@ -56,7 +56,7 @@
       color: color(value?.color, '#f5f5f5'),
       opacity: number(value?.opacity, 10, 100, 100),
       outline: value?.outline !== false,
-      mode: ['overlay', 'reshade', 'gamebar'].includes(value?.mode) ? value.mode : 'overlay',
+      mode: ['overlay', 'reshade', 'gamebar', 'hooks'].includes(value?.mode) ? value.mode : 'overlay',
       outlineWidth: number(value?.outlineWidth, 0.25, 4, Math.max(0.25, quarter(Math.min(1, thickness / 2)))),
       outlineColor: color(value?.outlineColor, '#080808'),
     };
@@ -147,7 +147,8 @@
   }
 
   function availableDesign(design, reshadeFix) {
-    if (design.mode === 'overlay' || design.mode === 'gamebar' || design.mode === 'reshade' && reshadeFix) return design;
+    if (design.mode === 'overlay' || design.mode === 'gamebar' || design.mode === 'hooks' ||
+        design.mode === 'reshade' && reshadeFix) return design;
     return { ...design, mode: 'overlay' };
   }
 

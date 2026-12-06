@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   installation: () => request('installation'),
   displayModes: () => request('display-modes'),
   crosshair: () => request('crosshair'),
+  relaunchAdmin: () => request('relaunch-admin'),
   crosshairModeLocked: () => request('crosshair-mode-locked'),
   gameBarStatus: refresh => request('gamebar-status', refresh === true),
   openGameBar: () => request('gamebar-open'),

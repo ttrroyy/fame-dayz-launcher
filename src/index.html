@@ -134,6 +134,7 @@
             <option value="overlay" data-text="crosshairModeOverlay"></option>
             <option value="gamebar" data-text="crosshairModeGameBar"></option>
             <option value="reshade" data-text="crosshairModeReshade" disabled></option>
+            <option value="hooks" data-text="crosshairModeHooks"></option>
           </select></label>
           <p id="crosshair-mode-lock" class="muted" data-text="crosshairModeLocked" hidden></p>
           <p class="muted" data-text="crosshairLiveMode"></p>
@@ -151,6 +152,16 @@
             <option value="tiny-cross-1" data-text="crosshairTinyThin"></option>
           </select></label>
           <p id="crosshair-windowed-tip" class="muted" data-text="crosshairWindowedTip" hidden></p>
+          <div id="overlay-admin" class="crosshair-group" hidden>
+            <p class="muted"><strong data-text="overlayAdminTitle"></strong></p>
+            <p class="muted" data-text="overlayAdminTip"></p>
+            <p id="overlay-admin-status" class="muted" role="status"></p>
+            <button type="button" id="overlay-admin-enable" data-text="overlayAdminEnable" hidden></button>
+          </div>
+          <div id="hooks-warning" class="crosshair-group" hidden>
+            <p class="muted"><strong data-text="crosshairHooksWarningTitle"></strong></p>
+            <p class="muted" data-text="crosshairHooksWarning"></p>
+          </div>
           <details id="gamebar-setup" hidden>
             <summary data-text="gameBarSetup"></summary>
             <p id="gamebar-status" class="muted" role="status"></p>
