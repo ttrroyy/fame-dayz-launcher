@@ -1,6 +1,8 @@
-# FDZL Crosshair for Xbox Game Bar
+# FDZL widgets for Xbox Game Bar
 
 Game Bar hosts a UWP widget registered with Windows. FDZL writes the same SVG used by its desktop overlay and preview into the widget's local data. The widget shows the pinned crosshair while DayZ is active; a short lease makes it disappear if FDZL closes. No Game Bar package is needed to use the other crosshair modes.
+
+The package also provides **FDZL Killfeed**. It uses transparent frames rendered by the launcher's StreamKit view, so Discord text, emojis, avatars, card width and appearance match the window overlay. Game Bar controls the widget's placement and viewport size. Mouse-wheel scrolling is available while Win+G is open. The launcher retains the selected position when Game Bar closes.
 
 ## Build and install for testing
 
@@ -10,6 +12,8 @@ Game Bar hosts a UWP widget registered with Windows. FDZL writes the same SVG us
 4. In FDZL, enable the crosshair, choose **Xbox Game Bar** and save. In DayZ press **Win+G**, open **FDZL Crosshair** from the Widget Menu, center and pin it, and enable Game Bar click-through. Windows Settings → Apps can remove the widget independently of FDZL.
 
 Game Bar must be able to appear over the game. If Win+G does not work in a given exclusive fullscreen session, use borderless mode. The launcher checks package installation; pinning and click-through are controlled in Game Bar.
+
+For Killfeed, select **Xbox Game Bar** on the launcher's **Killfeed** tab, enable the feed and open **FDZL Killfeed** from the Win+G Widget Menu. Resize, move and pin the widget in Game Bar. Keep FDZL and the Discord desktop app running.
 
 ## Установка тестового виджета из GitHub Actions
 

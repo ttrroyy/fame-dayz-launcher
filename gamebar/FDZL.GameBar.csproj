@@ -25,6 +25,7 @@
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
     <Compile Include="App.xaml.cs" />
+    <Compile Include="KillfeedView.cs" />
     <AppxManifest Include="Package.appxmanifest" />
     <Content Include="Assets\Logo44.png;Assets\Logo50.png;Assets\Logo150.png;Assets\Splash.png;GameBar\Icons\icon.targetsize-*.png" />
     <PackageReference Include="Microsoft.Gaming.XboxGameBar" Version="7.2.240903001" />

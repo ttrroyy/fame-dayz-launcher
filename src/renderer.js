@@ -48,6 +48,7 @@ let editedReshadeHotkey;
 let profileBaseline = {};
 let profileRequest = 0;
 let savingSettings = false;
+let savingCrosshairVisibility = false;
 let crosshairDesign = FDZLCrosshair.normalize();
 let displayModes = [];
 let updateResult;
@@ -1020,7 +1021,7 @@ function settingsChanged() {
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
   const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length &&
     editedReshadeHotkey === undefined;
-  $('settings-save').disabled = savingSettings || savingCrosshair || unchanged || !$('settings-form').checkValidity() ||
+  $('settings-save').disabled = savingSettings || savingCrosshair || savingCrosshairVisibility || unchanged || !$('settings-form').checkValidity() ||
     ($('video-enabled').checked && !$('video-size').value);
 }
 
@@ -1340,6 +1341,32 @@ crosshairMode.onchange = event => {
   if (crosshairModeLocked) return showCrosshairDesign(crosshairDesign);
   showCrosshairDesign(FDZLCrosshair.availableDesign({ ...crosshairDesign, mode: event.target.value }, options.reshadeFix));
 };
+const showCrosshairInGame = $('crosshair-show-in-game');
+showCrosshairInGame.onchange = async () => {
+  const enabled = showCrosshairInGame.checked;
+  savingCrosshairVisibility = true;
+  showCrosshairInGame.disabled = true;
+  $('crosshair-enabled').disabled = true;
+  settingsChanged();
+  setStatus('crosshair-status', '');
+  try {
+    const result = await api.setCrosshairEnabled(enabled);
+    options.crosshairEnabled = result.enabled;
+    if ($('settings-dialog').open) {
+      $('crosshair-enabled').checked = result.enabled;
+      settingsBaseline = JSON.stringify({ ...JSON.parse(settingsBaseline), crosshairEnabled: result.enabled });
+    }
+    if (result.notice) setStatus('crosshair-status', tr(result.notice));
+  } catch (error) {
+    setStatus('crosshair-status', readable(error));
+  } finally {
+    savingCrosshairVisibility = false;
+    showCrosshairInGame.checked = Boolean(options.crosshairEnabled);
+    showCrosshairInGame.disabled = false;
+    $('crosshair-enabled').disabled = false;
+    settingsChanged();
+  }
+};
 $('save-crosshair').onclick = async () => {
   if ($('save-crosshair').disabled) return;
   const submitted = crosshairDesign;
@@ -1433,6 +1460,7 @@ for (const control of document.querySelectorAll('[data-tab]')) control.onclick =
   show('server-page', serverTab());
   show('mods-page', tab === 'mods');
   show('crosshair-page', tab === 'crosshair');
+  show('killfeed-page', tab === 'killfeed');
   if (tab === 'crosshair') updateCrosshairModeLock();
   if (tab === 'mods' && library.length) updateLibrary();
   else if (serverTab()) { restoreFilters(); resetScrollAndFilter(); }
@@ -1821,8 +1849,9 @@ $('direct-dialog').addEventListener('close', () => {
 });
 $('settings-form').onsubmit = async event => {
   event.preventDefault();
-  if (savingSettings || savingCrosshair) return;
+  if (savingSettings || savingCrosshair || savingCrosshairVisibility) return;
   savingSettings = true;
+  showCrosshairInGame.disabled = true;
   $('save-crosshair').disabled = true;
   settingsChanged();
   const request = profileRequest;
@@ -1847,6 +1876,8 @@ $('settings-form').onsubmit = async event => {
     if (request === profileRequest) label('settings-status', readable(error));
   } finally {
     savingSettings = false;
+    showCrosshairInGame.checked = Boolean(options.crosshairEnabled);
+    showCrosshairInGame.disabled = false;
     syncCrosshairMode();
     settingsChanged();
   }
@@ -1900,6 +1931,8 @@ restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
+  showCrosshairInGame.checked = Boolean(options.crosshairEnabled);
+  showCrosshairInGame.disabled = false;
   admin = Boolean(result.admin);
   syncCrosshairMode();
   automaticPingAllowed ??= result.automaticPing;

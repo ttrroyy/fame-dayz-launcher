@@ -1,0 +1,124 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut } = require('../src/killfeed-layout');
+const showKillfeedEmbeds = require('../src/killfeed-embeds');
+
+test('only official StreamKit chat URLs can configure the overlay', () => {
+  const url = 'https://streamkit.discord.com/overlay/chat/100000000000000000/100000000000000001';
+  assert.equal(widgetUrl(url + '/?bg_opacity=1#test'), url);
+  assert.equal(widgetUrl(url.replace('chat', 'voice')), '');
+  assert.equal(widgetUrl(url.replace('discord.com', 'discord.com.example.org')), '');
+  assert.equal(widgetUrl(url.replace('https://', 'https://user@')), '');
+  assert.equal(widgetUrl(url.replace('https:', 'http:')), '');
+});
+
+test('the widget preserves plain killfeed wording and renders each embed with its own color and time', () => {
+  const list = { addEventListener() {} };
+  const chat = {
+    messageContainer: list,
+    state: { messages: [] },
+    renderMessage: message => message.content && { props: { children: [
+      { props: { children: 'original time' } },
+      { props: { children: message.author.username } },
+      { props: { className: 'message', children: message.content_parsed } },
+    ] } },
+    contentParser: value => value,
+    forceUpdate() { this.updated = true; },
+  };
+  list.__reactFiber$fixture = { return: { stateNode: chat } };
+  showKillfeedEmbeds({ querySelector: () => list }, { gun: '🔫' }, { '🔫': 'data:image/svg+xml;base64,dGVzdA==' });
+  assert.equal(chat.updated, true);
+
+  const timestamp = new Date();
+  timestamp.setHours(13, 39, 0, 0);
+  const author = { username: 'Integration', bot: true };
+  const entry = { id: '1', content: '', author, timestamp: timestamp.toISOString(), embeds: [{
+    type: 'rich',
+    title: '**Chernarus PLUS**',
+    description: 'Player A kill player Player B',
+    color: 0xe05320,
+    fields: [{ name: ':gun: __Weapon:__', value: 'M4-A1' }, { name: 'Distance:', value: '13 m' }],
+    footer: { text: 'Midnight.Log' },
+    timestamp: timestamp.toISOString(),
+  }, { description: 'Second embed' }] };
+  const [, time, name, plainBody, first, second] = chat.renderMessage(entry).props.children;
+  const text = items => items.map(item =>
+    item.type === 'emoji' ? item.alt : Array.isArray(item.content) ? text(item.content) : item.content).join('');
+  const [body, footer] = first.props.children;
+  assert.equal(text(body), 'Chernarus PLUS\nPlayer A kill player Player B\n🔫 Weapon: M4-A1\nDistance: 13 m');
+  assert.equal(text(footer.props.children), 'Midnight.Log • Сегодня, в 13:39');
+  assert.equal(first.props.style['--fdzl-card-accent'], '#e05320');
+  assert.equal(text(second.props.children[0]), 'Second embed');
+  assert.equal(time.props.children, '13:39');
+  assert.equal(name.props.children[0].props.children, 'Integration');
+  assert.deepEqual(name.props.children[1].props, { className: 'fdzl-killfeed-bot', children: 'БОТ' });
+  assert.equal(plainBody, null);
+  assert.equal(body.find(item => item.type === 'emoji')?.src, 'data:image/svg+xml;base64,dGVzdA==');
+  assert.equal(entry.content, '');
+  const lines = [{ type: 'text', content: 'Scout убил Nomad (KA-M, 7m)\nENVY убил Ranger (AK-12, 15.28m)' }];
+  const plain = { id: '2', author, content: lines[0].content, content_parsed: lines };
+  assert.equal(chat.renderMessage(plain).props.children[3].props.children, lines);
+  assert.equal(chat.renderMessage({ ...entry, blocked: true }), '');
+});
+
+test('Discord channel and message links resolve to the channel widget', () => {
+  const channel = 'https://discord.com/channels/100000000000000000/100000000000000001';
+  const widget = 'https://streamkit.discord.com/overlay/chat/100000000000000000/100000000000000001';
+  assert.equal(sourceUrl(channel), widget);
+  assert.equal(sourceUrl(channel + '/100000000000000002?jump=true'), widget);
+  assert.equal(sourceUrl(channel.replace('discord.com', 'discordapp.com')), widget);
+  assert.equal(sourceUrl(widget), widget);
+  assert.equal(channelLink(normalize({ url: channel }).url), channel);
+  assert.equal(sourceUrl(channel.replace('discord.com', 'discord.com.example.org')), '');
+  assert.equal(sourceUrl(channel.replace('100000000000000000', '@me')), '');
+});
+
+test('geometry stays on the game monitor and zero background opacity is preserved', () => {
+  const layout = normalize({ x: 87, y: 80, width: 40, height: 34, opacity: 0 });
+  assert.deepEqual(layout, { ...defaults, x: 60, y: 66, width: 40, height: 34, opacity: 0 });
+  assert.deepEqual(bounds(layout, { x: -1919, y: -16, width: 1919, height: 1081 }),
+    { x: -768, y: 697, width: 768, height: 368 });
+  assert.equal(normalize({ enabled: true }, layout).opacity, 0);
+});
+
+test('killfeed allows a function key or modifiers with one key', () => {
+  assert.equal(shortcut('F8'), 'F8');
+  assert.equal(shortcut('Shift+Ctrl+F8'), 'Ctrl+Shift+F8');
+  assert.equal(shortcut('Ctrl+Alt+9'), 'Ctrl+Alt+9');
+  assert.equal(shortcut('A'), '');
+  assert.equal(shortcut('Ctrl+Ctrl+F8'), '');
+  assert.equal(shortcut('Ctrl+A+B'), '');
+});
+
+test('killfeed restores a valid text scale and retains the channel when disconnected', () => {
+  const url = 'https://streamkit.discord.com/overlay/chat/100000000000000000/100000000000000001';
+  const connected = normalize({ url, enabled: true, textScale: 140 });
+  const disconnected = normalize({ streamkitDisconnected: true }, connected);
+  assert.deepEqual(disconnected, { ...connected, streamkitDisconnected: true });
+  assert.equal(normalize({ textScale: 900 }, disconnected).textScale, 180);
+  assert.equal(normalize({ textScale: 20 }, disconnected).textScale, 100);
+  assert.equal(normalize({ enabled: true }).textScale, 120);
+});
+
+test('scrolling up retains the visible entry through new messages and leaving reading mode', () => {
+  let reading = true;
+  let onScroll;
+  const first = { offsetTop: 140, offsetHeight: 50, dataset: { fdzlMessage: 'first' } };
+  const list = { children: [first], clientHeight: 150, scrollHeight: 420, scrollTop: 145,
+    addEventListener(_type, callback) { onScroll = callback; } };
+  const chat = { messageContainer: list, state: { messages: [] }, renderMessage() {}, forceUpdate() {} };
+  list.__reactFiber$fixture = { return: { stateNode: chat } };
+  showKillfeedEmbeds({ querySelector: () => list, documentElement: { classList: { contains: () => reading } } });
+  onScroll();
+  reading = false;
+  const snapshot = chat.getSnapshotBeforeUpdate();
+  first.offsetTop -= 60;
+  list.scrollHeight += 90;
+  chat.componentDidUpdate(null, null, snapshot);
+  assert.equal(list.scrollTop, 85);
+  reading = true;
+  list.scrollTop = list.scrollHeight - list.clientHeight;
+  onScroll();
+  chat.componentDidUpdate(null, null, chat.getSnapshotBeforeUpdate());
+  assert.equal(list.scrollTop, list.scrollHeight);
+});

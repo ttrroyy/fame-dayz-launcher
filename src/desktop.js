@@ -5,6 +5,7 @@ const shell = koffi.load('shell32.dll');
 const enumModes = user.func('bool EnumDisplaySettingsExW(str16, uint32_t, void *, uint32_t)');
 const changeMode = user.func('int32_t ChangeDisplaySettingsExW(str16, void *, void *, uint32_t, void *)');
 const foreground = user.func('void *GetForegroundWindow()');
+const setForeground = user.func('bool SetForegroundWindow(void *hwnd)');
 const windowPid = user.func('uint32_t GetWindowThreadProcessId(void *, void *)');
 const clientRect = user.func('bool GetClientRect(void *, void *)');
 const clientToScreen = user.func('bool ClientToScreen(void *, void *)');
@@ -107,6 +108,16 @@ function dayzCenter() {
   finally { if (previous) setDpiContext(previous); }
 }
 
+function killfeedGame() {
+  const hwnd = foregroundDayz();
+  if (!hwnd || isMinimized(hwnd)) return null;
+  const previous = setDpiContext(-4);
+  try {
+    const center = clientCenter(hwnd);
+    return center && { ...center, focus: () => setForeground(hwnd) };
+  } finally { if (previous) setDpiContext(previous); }
+}
+
 function clientCenter(hwnd) {
   const rect = Buffer.alloc(16);
   if (!clientRect(hwnd, rect)) return null;
@@ -184,5 +195,5 @@ function dismissBattleyeDialog() {
   return dismissed;
 }
 
-module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, exclusiveDirect3D, positionOverlay,
+module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, killfeedGame, exclusiveDirect3D, positionOverlay,
   fitDayzWindow, isAdmin, dismissBattleyeDialog };

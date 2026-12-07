@@ -1,0 +1,146 @@
+function showKillfeedEmbeds(document, aliases = {}, icons = {}, language = 'ru') {
+  const messagesSelector = '[class*="Chat_messages__"]';
+  const clock = new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
+  const calendar = new Intl.DateTimeFormat(language, { dateStyle: 'medium' });
+  const relativeDay = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
+  const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+  const botLabel = { ru: 'БОТ', uk: 'БОТ', en: 'BOT' }[language] || 'BOT';
+
+  function parsed(value) {
+    if (typeof value !== 'string') return [];
+    return value.slice(0, 4000).split(/(\*\*[^\n]+?\*\*|__[^\n]+?__|<a?:[\w-]+:\d{17,20}>|:[\w+-]+:|[👤💀🔫📏])/gu)
+      .filter(Boolean).map(part => {
+        const bold = /^(\*\*|__)(.+)\1$/u.exec(part);
+        if (bold) return { type: 'strong', content: parsed(bold[2]) };
+        const custom = /^<(a?):([\w-]+):(\d{17,20})>$/u.exec(part);
+        if (custom) {
+          return { type: 'emoji', alt: ':' + custom[2] + ':',
+            src: 'https://cdn.discordapp.com/emojis/' + custom[3] + '.webp?size=32' + (custom[1] ? '&animated=true' : '') };
+        }
+        const shortcode = /^:([\w+-]+):$/u.exec(part);
+        const emoji = shortcode && Object.hasOwn(aliases, shortcode[1]) ? aliases[shortcode[1]] : part;
+        return Object.hasOwn(icons, emoji) ? { type: 'emoji', alt: emoji, src: icons[emoji] } : { type: 'text', content: emoji };
+      });
+  }
+
+  function cardsFor(message) {
+    if (message.blocked || !Array.isArray(message.embeds)) return [];
+    return message.embeds.slice(0, 10).flatMap(embed => {
+      if (!embed || (embed.type && embed.type !== 'rich')) return [];
+      const fields = Array.isArray(embed.fields) ? embed.fields.slice(0, 25) : [];
+      const title = parsed(embed.title);
+      const footer = parsed(embed.footer?.text);
+      const footerIcon = embed.footer?.proxy_icon_url || embed.footer?.icon_url;
+      if (typeof footerIcon === 'string' && /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\//u.test(footerIcon)) {
+        footer.unshift({ type: 'emoji', alt: '', src: footerIcon }, { type: 'text', content: ' ' });
+      }
+      if (embed.timestamp) {
+        const timestamp = new Date(embed.timestamp);
+        if (Number.isFinite(timestamp.getTime())) {
+          const offset = day(timestamp) - day(new Date());
+          const date = offset === 0 || offset === -1 ? relativeDay.format(offset, 'day') : calendar.format(timestamp);
+          const time = clock.format(timestamp);
+          const label = { ru: date + ', в ' + time, uk: date + ', о ' + time, en: date + ' at ' + time }[language] || date + ', ' + time;
+          footer.push({ type: 'text', content: (footer.length ? ' • ' : '') + label[0].toLocaleUpperCase(language) + label.slice(1) });
+        }
+      }
+      const rows = [
+        title.length ? [{ type: 'strong', content: title }] : [],
+        parsed(embed.description),
+        ...fields.map(field => [...parsed(field?.name), ...parsed(typeof field?.value === 'string' ? ' ' + field.value : '')]),
+      ].filter(line => line.length);
+      if (!rows.length && !footer.length) return [];
+      const color = Number.isInteger(embed.color) && embed.color >= 0 && embed.color <= 0xffffff
+        ? '#' + embed.color.toString(16).padStart(6, '0') : undefined;
+      return [{ rows, footer, color }];
+    });
+  }
+
+  function attachRenderer() {
+    const list = document.querySelector(messagesSelector);
+    if (!list) return false;
+    // shortcut: the published widget has no embed rendering API, so adapt its current Chat component.
+    const key = Object.keys(list).find(property => property.startsWith('__reactFiber$'));
+    for (let fiber = key && list[key]; fiber; fiber = fiber.return) {
+      const chat = fiber.stateNode;
+      if (chat?.messageContainer !== list || !Array.isArray(chat.state?.messages) ||
+          typeof chat.renderMessage !== 'function' || typeof chat.forceUpdate !== 'function') continue;
+      const render = chat.renderMessage;
+      let following = true;
+      list.tabIndex = -1;
+      list.addEventListener('scroll', () => {
+        if (document.documentElement.classList.contains('fdzl-killfeed-reading')) {
+          following = list.scrollHeight - list.clientHeight - list.scrollTop <= 2;
+        }
+      });
+      chat.getSnapshotBeforeUpdate = function () {
+        if (following) return null;
+        const top = list.scrollTop;
+        const entry = [...list.children].find(row => row.offsetTop + row.offsetHeight > top && row.offsetHeight);
+        return { top, anchor: entry?.dataset.fdzlMessage, offset: entry ? entry.offsetTop - top : 0 };
+      };
+      // The widget normally jumps to the end and trims to 20 on every update.
+      chat.componentDidUpdate = function (_previousProps, _previousState, snapshot) {
+        if (following) list.scrollTop = list.scrollHeight;
+        else if (snapshot) {
+          const entry = [...list.children].find(row => row.dataset.fdzlMessage === snapshot.anchor);
+          const top = entry ? entry.offsetTop - snapshot.offset : snapshot.anchor ? 0 : snapshot.top;
+          if (Math.abs(list.scrollTop - top) > 1) list.scrollTop = top;
+        }
+        if (this.state.messages.length > 200) this.setState({ messages: this.state.messages.slice(-200) });
+      };
+      chat.renderMessage = function (message) {
+        const cards = cardsFor(message);
+        const hasText = typeof message.content === 'string' && Boolean(message.content.trim());
+        const entry = cards.length && !hasText ? { ...message, content: ' ', content_parsed: [] } : message;
+        const result = render.call(this, entry);
+        if (!Array.isArray(result?.props?.children) || message.blocked) return result;
+        const [time, name, body] = result.props.children;
+        if (!time?.props || !name?.props || !body?.props) return result;
+        const author = message.author;
+        const cdn = 'https://cdn.discordapp.com';
+        let avatar;
+        if (/^\d{17,20}$/u.test(author?.id)) {
+          const src = /^(?:a_)?[0-9a-f]{32}$/u.test(author.avatar)
+            ? cdn + '/avatars/' + author.id + '/' + author.avatar + '.webp?size=32'
+            : cdn + '/embed/avatars/' + (author.discriminator && author.discriminator !== '0'
+              ? Number(author.discriminator) % 5 : Number((BigInt(author.id) >> 22n) % 6n)) + '.png';
+          const image = this.contentParser({ type: 'emoji', alt: '', src });
+          avatar = { ...image, key: 'avatar', props: { ...image.props, className: 'fdzl-killfeed-avatar', width: 24, height: 24 } };
+        }
+        const timestamp = new Date(message.timestamp);
+        const updatedTime = Number.isFinite(timestamp.getTime()) ? { ...time, props: { ...time.props, children: clock.format(timestamp) } } : time;
+        const badge = author?.bot ? { ...name, key: 'badge', props: { className: 'fdzl-killfeed-bot', children: botLabel } } : null;
+        const nameText = { ...name, key: 'author', props: { className: 'fdzl-killfeed-author', children: name.props.children } };
+        const updatedName = { ...name, props: { ...name.props, children: [nameText, badge] } };
+        const formattedCards = cards.map(({ rows, footer, color }, index) => {
+          const content = rows.flatMap((row, i) => i ? [{ type: 'text', content: '\n' }, ...row] : row);
+          const footerNode = footer.length ? { ...body, key: 'footer', props: { ...body.props,
+            className: 'fdzl-killfeed-footer', style: undefined, children: this.contentParser(footer) } } : null;
+          return { ...body, key: 'card-' + index, props: { ...body.props,
+            className: body.props.className + ' fdzl-killfeed-card',
+            style: { '--fdzl-card-accent': color },
+            children: [this.contentParser(content), footerNode],
+          } };
+        });
+        return { ...result, props: { ...result.props,
+          className: result.props.className + (avatar ? ' fdzl-killfeed-with-avatar' : ''),
+          'data-fdzl-message': message.id,
+          children: [avatar, updatedTime, updatedName, hasText ? body : null, ...formattedCards],
+        } };
+      };
+      chat.forceUpdate();
+      return true;
+    }
+    return false;
+  }
+
+  if (attachRenderer()) return;
+  const observer = new document.defaultView.MutationObserver(() => {
+    if (attachRenderer()) observer.disconnect();
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  document.defaultView.setTimeout(() => observer.disconnect(), 10000);
+}
+
+module.exports = showKillfeedEmbeds;

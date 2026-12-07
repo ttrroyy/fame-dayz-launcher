@@ -13,6 +13,7 @@ const path = require('node:path');
 const { userInfo } = require('node:os');
 const desktop = require('./desktop');
 const gameBar = require('./gamebar');
+const createKillfeed = require('./killfeed');
 const { prepareGameVideo } = require('./dayz-video');
 const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair,
   legacyGeometry, availableDesign } = require('./crosshair');
@@ -900,6 +901,15 @@ app.whenReady().then(async () => {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
+  const killfeed = createKillfeed(path.join(app.getPath('userData'), 'fdzl-killfeed.json'), desktop.killfeedGame, value => {
+    if (!window.isDestroyed()) window.webContents.send('killfeed-state', value);
+  }, window, () => ['ru', 'en', 'uk'][language]);
+  handle('killfeed-state', killfeed.state);
+  handle('killfeed-save', killfeed.save);
+  handle('killfeed-setup', killfeed.openSetup);
+  handle('killfeed-gamebar-open', killfeed.openGameBar);
+  window.once('closed', killfeed.stop);
+  await killfeed.start();
   const reportWindowState = () => {
     if (!window.isDestroyed()) window.webContents.send('window-maximized', window.isMaximized());
   };
@@ -975,6 +985,16 @@ app.whenReady().then(async () => {
   });
   handle('set-crosshair', input => queueCrosshairSettings(() =>
     setCrosshairDesign(availableDesign(normalizeCrosshair(input), launchOptions.reshadeFix), crosshairFile)));
+  handle('set-crosshair-enabled', enabled => queueCrosshairSettings(async () => {
+    if (typeof enabled !== 'boolean') throw new TypeError('Expected crosshair visibility to be a boolean.');
+    if (enabled === Boolean(launchOptions.crosshairEnabled)) return { enabled };
+    const previous = crosshairSession(crosshair, launchOptions.crosshairEnabled);
+    const nextOptions = { ...launchOptions, crosshairEnabled: enabled };
+    await mkdir(path.dirname(configPath()), { recursive: true });
+    await replaceCrosshairFile(configPath(), JSON.stringify({ directory, launchOptions: nextOptions }));
+    launchOptions = nextOptions;
+    return { enabled, notice: await updateCrosshairSession(previous) };
+  }));
   const profileFolder = path.join(app.getPath('documents'), 'DayZ');
   const profileUser = userInfo().username;
   handle('profile-controls', async () => profileState(await readProfiles(profileFolder, profileUser)));

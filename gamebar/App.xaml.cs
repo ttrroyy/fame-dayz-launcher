@@ -21,7 +21,7 @@ namespace Fdzl.GameBar
         {
             if (args.PrelaunchActivated) return;
             Window.Current.Content = new TextBlock {
-                Text = "Press Win + G and open FDZL Crosshair from the Widget Menu.",
+                Text = "Press Win + G and open FDZL Crosshair or FDZL Killfeed from the Widget Menu.",
                 Margin = new Thickness(24), TextWrapping = TextWrapping.Wrap
             };
             Window.Current.Activate();
@@ -36,6 +36,14 @@ namespace Fdzl.GameBar
             var frame = new Frame();
             window.Content = frame;
             var widget = new XboxGameBarWidget(activation, window.CoreWindow, frame);
+            if (activation.AppExtensionId == "Killfeed")
+            {
+                var killfeed = new KillfeedView(widget);
+                frame.Content = killfeed;
+                window.Closed += (_, __) => killfeed.Dispose();
+                window.Activate();
+                return;
+            }
             var crosshair = new CrosshairView(widget);
             frame.Content = crosshair;
             window.Closed += (_, __) => crosshair.Dispose();
