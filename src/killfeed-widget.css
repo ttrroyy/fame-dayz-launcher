@@ -10,30 +10,53 @@
   text-shadow: 0 1px 3px #000 !important;
   box-shadow: none !important;
 }
+[class*="Chat_chatContainer__"], [class*="Chat_chatContainer__"] * { box-sizing: border-box; }
 [class*="Chat_channelName__"] {
-  padding: 6px 9px 2px !important;
+  display: block;
+  padding: 6px 9px 0 !important;
+  margin: 0 0 6px !important;
   overflow-wrap: anywhere;
   font: 600 calc(14px * var(--fdzl-text-scale, 1.2))/1.35 "Bahnschrift", "Segoe UI", sans-serif !important;
 }
+[class*="Chat_poundSign__"] { font: inherit !important; opacity: .7 !important; padding: 0 !important; }
 [class*="Chat_messages__"] {
   position: relative; min-height: 0; height: auto !important; flex: 1;
-  margin: 0; padding: 4px 9px !important; list-style: none;
+  margin: 0 !important; padding: 0 9px 4px !important; list-style: none;
   overflow: hidden auto !important; overflow-anchor: none; scrollbar-width: none; outline: none;
 }
 .fdzl-killfeed-reading [class*="Chat_chatContainer__"] { outline: 1px solid #d4d4d8; outline-offset: -1px; }
+#fdzl-killfeed-controls {
+  position: fixed; z-index: 20; inset: auto 3px 3px; max-height: calc(100% - 6px); overflow: auto;
+  box-sizing: border-box; padding: 6px 8px; border: 1px solid #454549; border-radius: 5px;
+  color: #f0f0f1; background: #19191b; font: 12px/1.3 "Bahnschrift", "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+#fdzl-killfeed-controls label { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 5px; }
+#fdzl-killfeed-controls input { grid-column: 1 / -1; width: 100%; margin: 0 0 4px; accent-color: #9dc8f6; }
+.fdzl-killfeed-control-row { display: flex; flex-wrap: wrap; gap: 4px; }
+#fdzl-killfeed-controls button {
+  display: grid; place-items: center; width: 26px; height: 24px; padding: 0;
+  border: 1px solid #414145; border-radius: 4px;
+  background: #272729; color: inherit; font: 16px/1 "Segoe UI Symbol", "Segoe UI", sans-serif; cursor: pointer;
+}
+#fdzl-killfeed-controls button:hover { background: #39393d; }
+#fdzl-killfeed-controls .fdzl-killfeed-move-handle { cursor: move; touch-action: none; }
+#fdzl-killfeed-controls .fdzl-killfeed-resize-handle { cursor: nwse-resize; touch-action: none; }
 [class*="Chat_channelName__"], [class*="Chat_messages__"] { background: transparent !important; }
 [class*="Chat_message__"] {
   display: grid;
   width: calc(430px * var(--fdzl-text-scale, 1.2));
+  max-width: 100%;
   grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
   align-items: center;
   gap: 5px 10px;
-  margin-bottom: 8px;
-  padding: 5px 3px 8px !important;
+  margin: 0 0 8px !important;
+  padding: 0 3px 8px !important;
   max-height: none !important;
   overflow: visible !important;
   font: calc(13px * var(--fdzl-text-scale, 1.2))/1.26 "Segoe UI", "Segoe UI Emoji", sans-serif;
 }
+[class*="Chat_message__"] + [class*="Chat_message__"] { padding-top: 5px !important; }
 [class*="Chat_messageHidden__"] { display: none !important; }
 [class*="Chat_username__"] {
   grid-column: 1;
@@ -41,26 +64,32 @@
   display: flex;
   align-items: center;
   gap: 5px;
+  flex-wrap: wrap;
   min-width: 0;
+  padding: 0 !important;
   color: #f0f0f1 !important;
-  line-height: inherit !important;
+  font: inherit !important;
+  font-weight: 600 !important;
 }
 [class*="Chat_timestamp__"] {
   grid-column: 2;
   grid-row: 1;
-  padding-right: 0 !important;
+  padding: 0 !important;
+  font: inherit !important;
   font-size: calc(10px * var(--fdzl-text-scale, 1.2)) !important;
   opacity: .8 !important;
 }
 [class*="Chat_messageText__"] {
   grid-column: 1 / -1;
+  padding: 0 !important;
   color: #f0f0f1 !important;
-  font-weight: 400 !important;
-  line-height: inherit !important;
+  font: inherit !important;
   white-space: pre-line;
+  overflow-wrap: anywhere;
+  word-break: normal !important;
 }
 [class*="Chat_emoji__"] { width: 1.15em !important; height: 1.15em !important; object-fit: contain; vertical-align: middle; }
-.fdzl-killfeed-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fdzl-killfeed-author { min-width: 0; overflow-wrap: anywhere; }
 .fdzl-killfeed-bot {
   display: inline-flex;
   flex: none;
@@ -95,7 +124,7 @@
   display: block;
   justify-self: start;
   width: max-content;
-  max-width: calc(270px * var(--fdzl-text-scale, 1.2));
+  max-width: min(100%, calc(270px * var(--fdzl-text-scale, 1.2)));
   box-sizing: border-box;
   padding: 6px 9px !important;
   border-left: 3px solid color-mix(in srgb, var(--fdzl-card-accent, #77777e) calc(100% * var(--fdzl-opacity, .85)), transparent);

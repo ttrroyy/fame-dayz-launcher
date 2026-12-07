@@ -1,6 +1,7 @@
 (() => {
-  const { bounds, channelLink, normalize, shortcut } = KillfeedLayout;
+  const { bounds, channelLink, normalize, shortcut, sourceUrl } = KillfeedLayout;
   const screen = $('killfeed-screen');
+  const viewport = $('killfeed-viewport');
   const box = $('killfeed-box');
   const preview = $('killfeed-preview');
   const shortcutInput = $('killfeed-shortcut');
@@ -9,7 +10,6 @@
   const opacity = $('killfeed-opacity');
   const textScale = $('killfeed-text-scale');
   const link = $('killfeed-link');
-  const saveLink = $('killfeed-save-link');
   const clearLink = $('killfeed-clear-link');
   const toggles = [$('killfeed-enabled'), $('killfeed-settings-enabled')];
   const coordinates = [...$('killfeed-geometry').querySelectorAll('input')];
@@ -20,28 +20,24 @@
   let error;
   let settingsError;
   let editingLink = false;
+  let linkTimer;
+  let linkRevision = 0;
   let bindingShortcut = false;
-
-  const meter = document.createElement('div');
-  meter.className = 'killfeed-measure';
-  meter.setAttribute('aria-hidden', 'true');
-  const measuredPreview = preview.cloneNode(true);
-  measuredPreview.removeAttribute('id');
-  const measuredList = measuredPreview.querySelector('ul');
-  measuredList.removeAttribute('id');
+  const measuredList = $('killfeed-preview-list');
   const measuredRow = measuredList.firstElementChild;
-  meter.append(measuredPreview);
-  screen.append(meter);
   const avatar = preview.querySelector('.fdzl-killfeed-avatar');
   const defaultAvatar = avatar.getAttribute('src');
-  avatar.onerror = () => {
-    if (avatar.getAttribute('src') !== defaultAvatar) avatar.src = defaultAvatar;
-  };
+  measuredList.addEventListener('error', event => {
+    if (event.target.matches?.('.fdzl-killfeed-avatar') && event.target.getAttribute('src') !== defaultAvatar) {
+      event.target.src = defaultAvatar;
+    }
+  }, true);
 
   function statuses() {
     const channel = state?.channelName;
     const disconnected = state?.settings.streamkitDisconnected;
-    const status = error || (disconnected && 'killfeedStreamkitDisconnected') ||
+    const invalidLink = error === 'killfeedInvalidLink';
+    const status = (!invalidLink && error) || (disconnected && 'killfeedStreamkitDisconnected') ||
       (state?.loadError && 'killfeedLoadError') || (channel && 'killfeedConnected') ||
       (state?.settings.url && (state.settings.enabled ? 'killfeedWaiting' : 'killfeedSaved'));
     const action = channel ? 'killfeedDisconnectStreamKit' : 'killfeedConnectDiscord';
@@ -49,7 +45,11 @@
     setup.dataset.text = action;
     setup.textContent = tr(action);
     $('killfeed-connect-hint').hidden = Boolean(channel);
-    $('killfeed-status').textContent = status ? tr(status, channel) : '';
+    $('killfeed-status').textContent = status ? tr(status) : '';
+    $('killfeed-channel-name').textContent = channel ? '#' + channel : '';
+    $('killfeed-channel-name').hidden = !channel;
+    $('killfeed-link-status').textContent = invalidLink ? tr(error) : '';
+    $('killfeed-link-status').hidden = !invalidLink;
     const shortcutStatus = settingsError || (state?.shortcutBusy && 'killfeedShortcutBusy');
     $('killfeed-settings-status').textContent = shortcutStatus ? tr(shortcutStatus) : '';
     const binding = state?.settings.shortcut;
@@ -60,24 +60,34 @@
   function paint() {
     if (!state) return;
     const { x, y, width, height, opacity: alpha, textScale: size } = draft || state.settings;
-    for (const element of [preview, measuredPreview]) {
-      element.style.setProperty('--fdzl-opacity', alpha / 100);
-      element.style.setProperty('--fdzl-text-scale', size / 100);
-    }
+    preview.style.setProperty('--fdzl-opacity', alpha / 100);
+    preview.style.setProperty('--fdzl-text-scale', size / 100);
     const display = state.gameDisplay || window.screen;
-    screen.style.aspectRatio = display.width + ' / ' + display.height;
-    const scale = screen.clientWidth / display.width;
+    const ratio = display.width / display.height;
+    viewport.style.setProperty('--fdzl-display-ratio', ratio);
+    screen.style.aspectRatio = ratio;
+    const scale = viewport.clientWidth ? screen.clientWidth / display.width : 0;
     if (scale > 0) {
       const frame = bounds({ x, y, width, height }, { x: 0, y: 0, width: display.width, height: display.height });
       Object.assign(box.style, { left: frame.x * scale + 'px', top: frame.y * scale + 'px',
         width: frame.width * scale + 'px', height: frame.height * scale + 'px' });
-      measuredPreview.style.setProperty('--fdzl-preview-width', frame.width + 'px');
-      measuredPreview.style.setProperty('--fdzl-preview-height', frame.height + 'px');
+      preview.style.setProperty('--fdzl-preview-width', frame.width + 'px');
+      preview.style.setProperty('--fdzl-preview-height', frame.height + 'px');
+      preview.style.setProperty('--fdzl-preview-scale', scale);
       const listStyle = getComputedStyle(measuredList);
       const available = measuredList.clientHeight - parseFloat(listStyle.paddingTop) - parseFloat(listStyle.paddingBottom);
       const margin = parseFloat(getComputedStyle(measuredRow).marginBottom);
-      const rowHeight = measuredRow.getBoundingClientRect().height + margin;
-      const count = rowHeight > 0 ? Math.max(0, Math.floor((available + margin) / rowHeight)) : 0;
+      if (measuredList.children.length === 1) measuredList.append(measuredRow.cloneNode(true));
+      const rowHeight = measuredList.children[1].getBoundingClientRect().height / scale + margin;
+      const entries = rowHeight > 0 ? Math.min(200, Math.max(2, Math.ceil(available / rowHeight) + 1)) : 2;
+      while (measuredList.children.length < entries) measuredList.append(measuredRow.cloneNode(true));
+      while (measuredList.children.length > entries) measuredList.lastElementChild.remove();
+      measuredList.scrollTop = measuredList.scrollHeight;
+      const visible = measuredList.getBoundingClientRect();
+      const count = [...measuredList.children].filter(row => {
+        const area = row.getBoundingClientRect();
+        return area.top >= visible.top - .5 && area.bottom <= visible.bottom + .5;
+      }).length;
       $('killfeed-capacity').textContent = tr('killfeedCapacity', count, display.width, display.height);
     }
     $('killfeed-opacity-value').textContent = alpha + '%';
@@ -88,11 +98,39 @@
     for (const control of coordinates) control.value = values[control.name];
   }
 
+  async function refreshKillfeedGameBar(refresh = false) {
+    const refreshButton = $('killfeed-gamebar-refresh');
+    const openButton = $('killfeed-open-gamebar');
+    const installButton = $('killfeed-gamebar-install');
+    if (refreshButton.disabled) return;
+    refreshButton.disabled = true;
+    try {
+      const state = await api.gameBarStatus(refresh);
+      const status = !state ? 'gameBarUnknown' : !state.gameBar ? 'gameBarMissing' :
+        state.supportsKillfeed ? 'killfeedGameBarInstalled' :
+        !state.installerAvailable ? 'gameBarInstallerUnavailable' :
+        state.widget ? 'gameBarWidgetUpdateNeeded' : 'killfeedGameBarWidgetMissing';
+      $('killfeed-gamebar-status').textContent = tr(status);
+      openButton.disabled = !state?.gameBar || !state.supportsKillfeed;
+      showGameBarInstaller(installButton, state);
+    } catch (failure) {
+      $('killfeed-gamebar-status').textContent = readable(failure);
+      openButton.disabled = true;
+      showGameBarInstaller(installButton, null);
+    } finally {
+      refreshButton.disabled = false;
+    }
+  }
+
   function update(value) {
     const first = !state;
     const last = state?.settings;
     const lastDisplay = state?.gameDisplay;
-    if (state?.channelAvatar !== value.channelAvatar) avatar.src = value.channelAvatar || defaultAvatar;
+    if (state?.channelAvatar !== value.channelAvatar) {
+      for (const icon of measuredList.querySelectorAll('.fdzl-killfeed-avatar')) {
+        icon.src = value.channelAvatar || defaultAvatar;
+      }
+    }
     state = value;
     if (first) for (const input of [...coordinates, ...handles, ...toggles, opacity, textScale, link, shortcutInput, mode]) input.disabled = false;
     mode.value = value.settings.mode;
@@ -100,11 +138,11 @@
     $('killfeed-gamebar-controls').hidden = mode.value !== 'gamebar';
     $('killfeed-shortcut-hint').hidden = mode.value === 'gamebar';
     $('killfeed-gamebar-shortcut-hint').hidden = mode.value !== 'gamebar';
+    if (mode.value === 'gamebar' && last?.mode !== 'gamebar') refreshKillfeedGameBar(true);
     clearShortcut.disabled = !value.settings.shortcut;
     for (const toggle of toggles) toggle.checked = value.settings.enabled;
     if (!editingLink && last?.url !== value.settings.url) link.value = channelLink(value.settings.url);
-    saveLink.disabled = !link.value.trim();
-    clearLink.disabled = !value.settings.url;
+    clearLink.hidden = !link.value;
     if (first || lastDisplay?.width !== value.gameDisplay?.width || lastDisplay?.height !== value.gameDisplay?.height ||
         coordinates.some(input => last[input.name] !== value.settings[input.name]) ||
         last.opacity !== value.settings.opacity || last.textScale !== value.settings.textScale) paint();
@@ -163,6 +201,11 @@
   };
   clearShortcut.onclick = () => save({ shortcut: '' }, 'settings');
   mode.onchange = () => save({ mode: mode.value });
+  $('killfeed-gamebar-refresh').onclick = () => refreshKillfeedGameBar(true);
+  bindGameBarInstaller($('killfeed-gamebar-install'), $('killfeed-gamebar-install-notice'), refreshKillfeedGameBar);
+  window.addEventListener('focus', () => {
+    if (mode.value === 'gamebar' && !$('killfeed-page').hidden) refreshKillfeedGameBar(true);
+  });
   $('killfeed-open-gamebar').onclick = () => api.openKillfeedGameBar().catch(failure => {
     settingsError = strings[failure.message] ? failure.message : 'killfeedGameBarOpenError';
     statuses();
@@ -176,24 +219,56 @@
       statuses();
     });
   };
-  link.oninput = () => {
-    editingLink = true;
-    saveLink.disabled = !link.value.trim();
-  };
-  $('killfeed-source').onsubmit = async event => {
-    event.preventDefault();
-    const url = link.value.trim();
-    if (url && await save({ url })) {
+  async function commitLink(finalize = false) {
+    clearTimeout(linkTimer);
+    const revision = ++linkRevision;
+    const typed = link.value.trim();
+    const url = sourceUrl(typed);
+    if (typed && !url) {
+      if (finalize) {
+        error = 'killfeedInvalidLink';
+        statuses();
+      }
+      return;
+    }
+    if (!typed && !finalize) return;
+    if (!await save({ url }) || revision !== linkRevision) return;
+    if (finalize) {
       editingLink = false;
       link.value = channelLink(state.settings.url);
+      clearLink.hidden = !link.value;
     }
+  }
+
+  link.oninput = () => {
+    editingLink = true;
+    clearLink.hidden = !link.value;
+    if (error === 'killfeedInvalidLink') {
+      error = undefined;
+      statuses();
+    }
+    ++linkRevision;
+    clearTimeout(linkTimer);
+    if (sourceUrl(link.value)) linkTimer = setTimeout(commitLink, 350);
   };
-  clearLink.onclick = async () => {
-    if (await save({ url: '' })) {
-      editingLink = false;
-      link.value = '';
-      saveLink.disabled = true;
-    }
+  link.onblur = event => { if (editingLink && event.relatedTarget !== clearLink) commitLink(true); };
+  $('killfeed-source').onsubmit = event => {
+    event.preventDefault();
+    commitLink(true);
+  };
+  clearLink.onmousedown = event => event.preventDefault();
+  clearLink.onclick = () => {
+    editingLink = true;
+    link.value = '';
+    clearLink.hidden = true;
+    link.focus();
+    commitLink(true).then(() => {
+      if (state.settings.url && !link.value && error) {
+        editingLink = false;
+        link.value = channelLink(state.settings.url);
+        clearLink.hidden = false;
+      }
+    });
   };
 
   for (const [control, key] of [[opacity, 'opacity'], [textScale, 'textScale']]) {
@@ -252,7 +327,7 @@
     };
   }
 
-  new ResizeObserver(paint).observe(screen);
+  new ResizeObserver(paint).observe(viewport);
   new MutationObserver(() => { statuses(); paint(); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   api.onKillfeedState(update);

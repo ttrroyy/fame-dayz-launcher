@@ -1,7 +1,17 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut } = require('../src/killfeed-layout');
+const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut, overlayChanges } = require('../src/killfeed-layout');
 const showKillfeedEmbeds = require('../src/killfeed-embeds');
+
+test('overlay drag, resize and appearance edits use the same normalized settings as the editor', () => {
+  const layout = normalize({ x: 65, y: 30, width: 30, height: 24 });
+  const display = { width: 1920, height: 1080 };
+  const resized = normalize(overlayChanges({ resize: { x: 500, y: 108 }, opacity: 40, textScale: 155 }, layout, display), layout);
+  assert.deepEqual(resized, { ...layout, width: 35, height: 34, opacity: 40, textScale: 155 });
+  const moved = normalize(overlayChanges({ move: { x: -192, y: 54 } }, resized, display), resized);
+  assert.deepEqual(moved, { ...resized, x: 55, y: 35 });
+  assert.deepEqual(overlayChanges({ hide: true, opacity: '90', url: 'https://example.com' }, moved, display), { enabled: false });
+});
 
 test('only official StreamKit chat URLs can configure the overlay', () => {
   const url = 'https://streamkit.discord.com/overlay/chat/100000000000000000/100000000000000001';

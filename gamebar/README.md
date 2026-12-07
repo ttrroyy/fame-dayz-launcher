@@ -15,6 +15,8 @@ Game Bar must be able to appear over the game. If Win+G does not work in a given
 
 For Killfeed, select **Xbox Game Bar** on the launcher's **Killfeed** tab, enable the feed and open **FDZL Killfeed** from the Win+G Widget Menu. Resize, move and pin the widget in Game Bar. Keep FDZL and the Discord desktop app running.
 
+To include the signed widget installer in a portable launcher build, run `npm run package -- <output-directory> <signed-widget-directory>` from the repository root. Pass the complete extracted widget artifact, including `Add-AppDevPackage.ps1`, its language resources, the signed package, its certificate, and `Dependencies`. The launcher offers the same installation wizard from either overlay's Game Bar setup.
+
 ## Установка тестового виджета из GitHub Actions
 
 1. Распакуйте артефакт `FDZL-Game-Bar-widget-preview-x64` целиком. Запустите `Add-AppDevPackage.ps1` через «Выполнить с помощью PowerShell». Если Windows запрашивает подтверждение, проверьте, что это тестовый сертификат `Fame DayZ Launcher` из того же архива.

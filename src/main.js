@@ -977,7 +977,8 @@ app.whenReady().then(async () => {
   handle('display-modes', desktop.displayChoices);
   handle('crosshair', () => crosshair);
   handle('crosshair-mode-locked', async () => Boolean(await gameFilesInUse()) || gameCrosshair?.native === 'unknown');
-  handle('gamebar-status', refresh => gameBar.status(refresh === true));
+  handle('gamebar-status', refresh => gameBar.setupStatus(refresh === true));
+  handle('gamebar-install-widget', gameBar.installWidget);
   handle('gamebar-open', async () => {
     const state = await gameBar.installation();
     if (!state?.gameBar) throw new Error(strings.gameBarMissing[language]);

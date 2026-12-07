@@ -72,7 +72,25 @@ const KillfeedLayout = (() => {
     };
   }
 
-  return { origin, defaults, widgetUrl, sourceUrl, channelLink, shortcut, normalize, bounds };
+  function overlayChanges(actions, layout, display) {
+    const change = {};
+    for (const key of ['opacity', 'textScale']) {
+      if (Number.isFinite(actions?.[key])) change[key] = actions[key];
+    }
+    if (actions?.hide === true) change.enabled = false;
+    for (const key of ['move', 'resize']) {
+      const offset = actions?.[key];
+      if (!Number.isFinite(offset?.x) || !Number.isFinite(offset?.y)) continue;
+      const dx = offset.x * 100 / display.width;
+      const dy = offset.y * 100 / display.height;
+      if (key === 'move') Object.assign(change, { x: layout.x + dx, y: layout.y + dy });
+      else Object.assign(change, { width: Math.min(100 - layout.x, layout.width + dx),
+        height: Math.min(100 - layout.y, layout.height + dy) });
+    }
+    return change;
+  }
+
+  return { origin, defaults, widgetUrl, sourceUrl, channelLink, shortcut, normalize, bounds, overlayChanges };
 })();
 
 if (typeof module !== 'undefined') module.exports = KillfeedLayout;

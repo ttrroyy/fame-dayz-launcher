@@ -19,19 +19,35 @@
 .killfeed-mode, #killfeed-gamebar-controls { display: grid; gap: 6px; }
 #killfeed-source { display: grid; gap: 9px; padding: 12px 0; border-block: 1px solid var(--edge); }
 #killfeed-source label { display: grid; gap: 5px; }
-#killfeed-link { width: 100%; }
+#killfeed-channel-name { overflow-wrap: anywhere; }
+.killfeed-link-field { position: relative; }
+#killfeed-link { width: 100%; padding-inline-end: 29px; }
+#killfeed-clear-link {
+  position: absolute;
+  inset: 3px 3px 3px auto;
+  width: 24px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 700 16px/1 "Segoe UI", sans-serif;
+}
 .killfeed-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .killfeed-opacity { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px; }
 .killfeed-opacity input { grid-column: span 2; width: 100%; margin: 0; padding: 0; }
 #killfeed-opacity-value { font-variant-numeric: tabular-nums; }
 .killfeed-editor { min-width: 0; display: grid; align-content: start; gap: 10px; padding: 18px; }
-#killfeed-screen {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  width: min(100%, 900px);
+#killfeed-viewport {
+  width: min(100%, 900px, calc(60vh * var(--fdzl-display-ratio, 1.7778)));
   overflow: hidden;
   border: 1px solid var(--edge);
   border-radius: 6px;
+}
+#killfeed-screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
   background: repeating-conic-gradient(#2c2c30 0% 25%, #222225 0% 50%) 0 0 / 24px 24px;
 }
 #killfeed-box {
@@ -42,21 +58,14 @@
   color: #f0f0f1;
 }
 #killfeed-preview {
-  overflow: hidden;
-  --fdzl-card-accent: #e05320;
-}
-.killfeed-measure {
   position: absolute;
   inset: 0 auto auto 0;
-  width: 0;
-  height: 0;
+  width: var(--fdzl-preview-width, 100%) !important;
+  height: var(--fdzl-preview-height, 100%) !important;
+  transform: scale(var(--fdzl-preview-scale, 1));
+  transform-origin: top left;
   overflow: hidden;
-  visibility: hidden;
-  pointer-events: none;
-}
-.killfeed-measure > div {
-  width: var(--fdzl-preview-width, 1px) !important;
-  height: var(--fdzl-preview-height, 1px) !important;
+  --fdzl-card-accent: #e05320;
 }
 .killfeed-move, .killfeed-resize { position: absolute; min-height: 0; padding: 0; border: 0; touch-action: none; }
 .killfeed-move { inset: 0; width: 100%; height: 100%; border-radius: 0; cursor: grab; }

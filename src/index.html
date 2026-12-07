@@ -182,7 +182,9 @@
               <li data-text="gameBarClickStep"></li>
             </ol>
             <button type="button" id="gamebar-open" data-text="gameBarOpen"></button>
+            <button type="button" id="gamebar-install" data-text="gameBarInstallWidget" hidden></button>
             <button type="button" id="gamebar-refresh" data-text="gameBarRefresh"></button>
+            <p id="gamebar-install-notice" class="muted" role="status" hidden></p>
           </details>
           <label><span data-text="crosshairShape"></span><select data-crosshair="shape">
             <option value="cross" data-text="crosshairClassic"></option>
@@ -235,7 +237,13 @@
         </label>
         <p class="muted" id="killfeed-window-hint" data-text="killfeedWindowMode"></p>
         <div id="killfeed-gamebar-controls" hidden>
-          <button type="button" id="killfeed-open-gamebar" data-text="killfeedOpenGameBar"></button>
+          <p id="killfeed-gamebar-status" class="muted" role="status"></p>
+          <div class="killfeed-actions">
+            <button type="button" id="killfeed-open-gamebar" data-text="killfeedOpenGameBar" disabled></button>
+            <button type="button" id="killfeed-gamebar-install" data-text="gameBarInstallWidget" hidden></button>
+            <button type="button" id="killfeed-gamebar-refresh" data-text="gameBarRefresh"></button>
+          </div>
+          <p id="killfeed-gamebar-install-notice" class="muted" role="status" hidden></p>
           <p class="muted" data-text="killfeedGameBarHint"></p>
         </div>
         <div class="killfeed-actions">
@@ -245,16 +253,17 @@
         <p class="muted" id="killfeed-shortcut-hint" data-text="killfeedShortcutHint"></p>
         <p class="muted" id="killfeed-gamebar-shortcut-hint" data-text="killfeedGameBarShortcutHint" hidden></p>
         <p id="killfeed-settings-status" role="status"></p>
-        <form id="killfeed-source">
-          <label><span data-text="killfeedLink"></span>
-            <input id="killfeed-link" type="url" placeholder="https://discord.com/channels/…" maxlength="2048" autocomplete="off" spellcheck="false" required disabled>
-          </label>
-          <p class="muted" data-text="killfeedLinkHint"></p>
-          <div class="killfeed-actions">
-            <button type="submit" id="killfeed-save-link" class="primary" data-text="save" disabled></button>
-            <button type="button" id="killfeed-clear-link" data-text="killfeedClear" disabled></button>
+        <form id="killfeed-source" novalidate>
+          <label for="killfeed-link" data-text="killfeedLink"></label>
+          <div class="killfeed-link-field">
+            <input id="killfeed-link" type="url" placeholder="https://discord.com/channels/…" maxlength="2048" autocomplete="off" spellcheck="false" disabled>
+            <button type="button" id="killfeed-clear-link" data-title="killfeedClear" hidden>×</button>
           </div>
+          <p id="killfeed-channel-name" class="muted" hidden></p>
+          <p id="killfeed-link-status" class="muted" role="status" hidden></p>
+          <p class="muted" data-text="killfeedLinkHint"></p>
           <button type="button" id="killfeed-streamkit" data-text="killfeedConnectDiscord"></button>
+          <p id="killfeed-status" class="muted" role="status"></p>
           <p id="killfeed-connect-hint" class="muted" data-text="killfeedConnectHint"></p>
         </form>
         <label class="killfeed-opacity">
@@ -267,15 +276,15 @@
           <output id="killfeed-text-scale-value" for="killfeed-text-scale"></output>
           <input id="killfeed-text-scale" type="range" min="100" max="180" step="5" disabled>
         </label>
-        <p id="killfeed-status" role="status"></p>
       </div>
       <section class="killfeed-editor" aria-labelledby="killfeed-editor-title">
         <h2 id="killfeed-editor-title" data-text="killfeedEditor"></h2>
         <p class="muted" data-text="killfeedEditorHint"></p>
+        <div id="killfeed-viewport">
         <div id="killfeed-screen">
           <div id="killfeed-box">
             <div class="Chat_chatContainer__preview" id="killfeed-preview">
-              <strong class="Chat_channelName__preview">#killfeed-plus-chernarus-3pp№1</strong>
+              <strong class="Chat_channelName__preview"><span class="Chat_poundSign__preview">#</span> killfeed-plus-chernarus-3pp№1</strong>
               <ul class="Chat_messages__preview" id="killfeed-preview-list">
                 <li class="Chat_message__preview fdzl-killfeed-with-avatar">
                   <img class="fdzl-killfeed-avatar" src="discord-default-avatar.png" width="24" height="24" alt="" referrerpolicy="no-referrer">
@@ -288,6 +297,7 @@
             <button type="button" class="killfeed-move" data-title="killfeedMove" disabled></button>
             <button type="button" class="killfeed-resize" data-title="killfeedResize" disabled></button>
           </div>
+        </div>
         </div>
         <p id="killfeed-capacity" class="muted"></p>
         <div id="killfeed-geometry">

@@ -7,7 +7,10 @@ const { svg } = require('./crosshair');
 
 const exec = promisify(execFile);
 const widgetName = 'FameDayZLauncher.GameBar';
+const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const installerPath = path.join(process.resourcesPath || '', 'gamebar-widget', 'Add-AppDevPackage.ps1');
 let stateQuery;
+let installing;
 let expires = 0;
 let folder;
 let lastDesign;
@@ -19,23 +22,54 @@ function localState(widget) {
 
 function installation(refresh = false) {
   if (!refresh && stateQuery && Date.now() < expires) return stateQuery;
-  const system = process.env.SystemRoot || 'C:\\Windows';
-  const powershell = path.join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   expires = Date.now() + 60000;
   stateQuery = exec(powershell, ['-NoProfile', '-NonInteractive', '-Command',
     `$ErrorActionPreference = 'Stop'; Get-AppxPackage -Name Microsoft.XboxGamingOverlay | Select-Object -First 1 -ExpandProperty PackageFamilyName; ` +
-    `Get-AppxPackage -Name ${widgetName} | Select-Object -First 1 -ExpandProperty PackageFamilyName`],
+    `Get-AppxPackage -Name ${widgetName} | Sort-Object Version -Descending | Select-Object -First 1 | ` +
+    `ForEach-Object { $_.PackageFamilyName; $_.Version.ToString() }`],
   { windowsHide: true, timeout: 8000 }).then(({ stdout }) => {
     const packages = stdout.trim().split(/\s+/u);
     return {
       gameBar: packages.includes('Microsoft.XboxGamingOverlay_8wekyb3d8bbwe'),
       widget: packages.find(name => /^FameDayZLauncher\.GameBar_[a-z0-9]{13}$/iu.test(name)) ?? null,
+      widgetVersion: packages.find(value => /^\d{1,5}(?:\.\d{1,5}){3}$/u.test(value)) ?? null,
     };
   }).catch(() => {
     expires = 0;
     return null;
   });
   return stateQuery;
+}
+
+function supportsKillfeed(state) {
+  if (!state?.widget || !state.widgetVersion) return false;
+  const [major, minor, build] = state.widgetVersion.split('.').map(Number);
+  return major > 1 || major === 1 && (minor > 0 || build >= 3);
+}
+
+async function setupStatus(refresh) {
+  const [state, installer] = await Promise.all([status(refresh), stat(installerPath).catch(() => null)]);
+  if (!state) return null;
+  return { ...state, supportsKillfeed: supportsKillfeed(state), installerAvailable: Boolean(installer?.isFile()),
+    installing: Boolean(installing) };
+}
+
+function installWidget() {
+  installing ??= (async () => {
+    const state = await setupStatus(true);
+    if (!state?.gameBar) throw new Error('gameBarMissing');
+    if (state.supportsKillfeed) return;
+    if (!state.installerAvailable) throw new Error('gameBarInstallerUnavailable');
+    const quotedScript = "'" + installerPath.replaceAll("'", "''") + "'";
+    const launch = `$ErrorActionPreference = 'Stop'; $scriptPath = ${quotedScript}; ` +
+      `$process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') ` +
+      `-ArgumentList ('-NoProfile -File "' + $scriptPath + '"') -WindowStyle Normal -Wait -PassThru; exit $process.ExitCode`;
+    const encoded = Buffer.from(launch, 'utf16le').toString('base64');
+    try { await exec(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { windowsHide: true }); }
+    catch { /* The installation status distinguishes a cancelled or failed wizard from a completed upgrade. */ }
+    if (!supportsKillfeed(await installation(true))) throw new Error('gameBarInstallIncomplete');
+  })().finally(() => { installing = undefined; });
+  return installing;
 }
 
 async function update(design, active) {
@@ -86,4 +120,4 @@ async function status(refresh = false) {
   return { ...installed, running: false };
 }
 
-module.exports = { installation, status, update };
+module.exports = { installation, status, setupStatus, supportsKillfeed, installWidget, update };

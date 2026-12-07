@@ -1275,6 +1275,30 @@ $('overlay-admin-enable').onclick = async () => {
   }
 };
 
+function showGameBarInstaller(button, status) {
+  const action = status?.widget ? 'gameBarUpdateWidget' : 'gameBarInstallWidget';
+  button.dataset.text = action;
+  button.textContent = tr(action);
+  button.hidden = !status?.gameBar || status.supportsKillfeed;
+  button.disabled = !status?.installerAvailable || status.installing;
+}
+
+function bindGameBarInstaller(button, notice, refresh) {
+  button.onclick = async () => {
+    button.disabled = true;
+    notice.hidden = false;
+    notice.textContent = tr('gameBarInstalling');
+    let error = '';
+    try { await api.installGameBarWidget(); }
+    catch (failure) { error = strings[failure.message] ? tr(failure.message) : readable(failure); }
+    finally {
+      await refresh(true);
+      notice.textContent = error;
+      notice.hidden = !error;
+    }
+  };
+}
+
 async function refreshGameBarStatus(refresh = false) {
   const button = $('gamebar-refresh');
   if (button.disabled) return;
@@ -1282,7 +1306,9 @@ async function refreshGameBarStatus(refresh = false) {
   try {
     const status = await api.gameBarStatus(refresh);
     label('gamebar-status', tr(!status ? 'gameBarUnknown' : !status.gameBar ? 'gameBarMissing' :
+      !status.widget && !status.installerAvailable ? 'gameBarInstallerUnavailable' :
       !status.widget ? 'gameBarWidgetMissing' : 'gameBarWidgetInstalled'));
+    showGameBarInstaller($('gamebar-install'), status);
     $('gamebar-open').disabled = !status?.gameBar;
     show('gamebar-checklist', Boolean(status?.widget));
     label('gamebar-running', tr(status?.running ? 'gameBarRunning' : 'gameBarNotRunning'));
@@ -1290,6 +1316,7 @@ async function refreshGameBarStatus(refresh = false) {
     label('gamebar-click-through', tr(status?.clickThrough ? 'gameBarClickThrough' : 'gameBarNoClickThrough'));
   } catch (error) {
     label('gamebar-status', readable(error));
+    showGameBarInstaller($('gamebar-install'), null);
     show('gamebar-checklist', false);
   } finally {
     button.disabled = false;
@@ -1306,6 +1333,7 @@ $('gamebar-setup').addEventListener('toggle', () => {
 });
 $('gamebar-refresh').onclick = () => refreshGameBarStatus(true);
 $('gamebar-open').onclick = () => api.openGameBar().catch(error => label('gamebar-status', readable(error)));
+bindGameBarInstaller($('gamebar-install'), $('gamebar-install-notice'), refreshGameBarStatus);
 
 function syncCrosshairMode() {
   if (savedCrosshair) savedCrosshair = FDZLCrosshair.availableDesign(savedCrosshair, options.reshadeFix);
@@ -1340,6 +1368,7 @@ crosshairPreset.onchange = event => {
 crosshairMode.onchange = event => {
   if (crosshairModeLocked) return showCrosshairDesign(crosshairDesign);
   showCrosshairDesign(FDZLCrosshair.availableDesign({ ...crosshairDesign, mode: event.target.value }, options.reshadeFix));
+  if (crosshairDesign.mode === 'gamebar') $('gamebar-setup').open = true;
 };
 const showCrosshairInGame = $('crosshair-show-in-game');
 showCrosshairInGame.onchange = async () => {
