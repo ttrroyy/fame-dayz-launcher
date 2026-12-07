@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src/fdzl.png" width="88" alt="Иконка FDZL">
+  <img src="docs/fdzl.png" width="88" alt="Шлем FDZL с тремя белыми полосками">
 </p>
 
 <h1 align="center">FDZL</h1>
