@@ -800,7 +800,7 @@ function updateTrayMenu() {
 
 function hideInTray() {
   if (!tray) {
-    tray = new Tray(nativeImage.createFromBuffer(readFileSync(path.join(__dirname, 'fdzl.png'))));
+    tray = new Tray(nativeImage.createFromBuffer(readFileSync(path.join(__dirname, 'fdzl-tray.png'))));
     tray.setToolTip('FDZL');
     tray.on('click', showWindow);
     updateTrayMenu();

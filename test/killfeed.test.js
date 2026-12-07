@@ -1,16 +1,21 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut, overlayChanges } = require('../src/killfeed-layout');
+const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut, dragChanges, overlayChanges,
+  alignLatestMessages } = require('../src/killfeed-layout');
 const showKillfeedEmbeds = require('../src/killfeed-embeds');
 
 test('overlay drag, resize and appearance edits use the same normalized settings as the editor', () => {
   const layout = normalize({ x: 65, y: 30, width: 30, height: 24 });
   const display = { width: 1920, height: 1080 };
-  const resized = normalize(overlayChanges({ resize: { x: 500, y: 108 }, opacity: 40, textScale: 155 }, layout, display), layout);
+  const resized = normalize({ ...dragChanges('se', 500 * 100 / 1920, 10, layout),
+    ...overlayChanges({ opacity: 40, textScale: 155 }, layout, display) }, layout);
   assert.deepEqual(resized, { ...layout, width: 35, height: 34, opacity: 40, textScale: 155 });
   const moved = normalize(overlayChanges({ move: { x: -192, y: 54 } }, resized, display), resized);
   assert.deepEqual(moved, { ...resized, x: 55, y: 35 });
-  assert.deepEqual(overlayChanges({ hide: true, opacity: '90', url: 'https://example.com' }, moved, display), { enabled: false });
+  assert.deepEqual(overlayChanges({ opacity: '90', url: 'https://example.com' }, moved, display), {});
+  assert.deepEqual(dragChanges('nw', 200, 200, layout), { x: 80, y: 44, width: 15, height: 10 });
+  assert.deepEqual(dragChanges('w', -10, 4, layout), { x: 55, y: 30, width: 40, height: 24 });
+  assert.deepEqual(dragChanges('n', 8, -200, layout), { x: 65, y: 0, width: 30, height: 54 });
 });
 
 test('only official StreamKit chat URLs can configure the overlay', () => {
@@ -36,7 +41,8 @@ test('the widget preserves plain killfeed wording and renders each embed with it
     forceUpdate() { this.updated = true; },
   };
   list.__reactFiber$fixture = { return: { stateNode: chat } };
-  showKillfeedEmbeds({ querySelector: () => list }, { gun: '🔫' }, { '🔫': 'data:image/svg+xml;base64,dGVzdA==' });
+  showKillfeedEmbeds({ querySelector: () => list }, { gun: '🔫' }, { '🔫': 'data:image/svg+xml;base64,dGVzdA==' },
+    'ru', alignLatestMessages);
   assert.equal(chat.updated, true);
 
   const timestamp = new Date();
@@ -118,7 +124,8 @@ test('scrolling up retains the visible entry through new messages and leaving re
     addEventListener(_type, callback) { onScroll = callback; } };
   const chat = { messageContainer: list, state: { messages: [] }, renderMessage() {}, forceUpdate() {} };
   list.__reactFiber$fixture = { return: { stateNode: chat } };
-  showKillfeedEmbeds({ querySelector: () => list, documentElement: { classList: { contains: () => reading } } });
+  showKillfeedEmbeds({ querySelector: () => list, documentElement: { classList: { contains: () => reading } } },
+    {}, {}, 'ru', target => target.scrollTop = target.scrollHeight);
   onScroll();
   reading = false;
   const snapshot = chat.getSnapshotBeforeUpdate();
@@ -131,4 +138,24 @@ test('scrolling up retains the visible entry through new messages and leaving re
   onScroll();
   chat.componentDidUpdate(null, null, chat.getSnapshotBeforeUpdate());
   assert.equal(list.scrollTop, list.scrollHeight);
+});
+
+test('following the latest messages keeps the first visible author attached to its card', () => {
+  let padding = 0;
+  const list = {
+    children: [{ offsetTop: 0, offsetHeight: 120 }, { offsetTop: 128, offsetHeight: 140 }],
+    clientHeight: 155,
+    get scrollHeight() { return 276 + padding; },
+    style: {
+      removeProperty() { padding = 0; },
+      setProperty(_, value) { padding = parseFloat(value); },
+    },
+  };
+  assert.equal(alignLatestMessages(list), 128);
+  assert.equal(padding, 7);
+  list.clientHeight = 109;
+  assert.equal(alignLatestMessages(list), 128);
+  assert.equal(padding, 0);
+  list.clientHeight = 290;
+  assert.equal(alignLatestMessages(list), 0);
 });

@@ -2,6 +2,7 @@ const { readFile, rm, stat, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { replaceCrosshairFile } = require('./crosshair-session');
 const { installation } = require('./gamebar');
+const { gameBarWidth } = require('./killfeed-layout');
 
 async function widgetState(file) {
   const info = await stat(file).catch(() => null);
@@ -49,10 +50,11 @@ function createKillfeedGameBar(findInstallation = installation, localAppData = p
     const height = Math.round(state.height);
     if (bounds.width !== width || bounds.height !== height) view.setSize(width, height);
     const contents = view.webContents;
-    if (delta || state.foreground !== view.killfeedReading) {
+    if (delta || state.foreground !== view.killfeedReading || bounds.width !== width) {
       view.killfeedReading = state.foreground;
       await contents.executeJavaScript(`(() => {
         const root = document.documentElement;
+        root.style.setProperty('--fdzl-width-stretch', ${width / gameBarWidth});
         const list = document.querySelector('[class*="Chat_messages__"]');
         if (${Boolean(delta)} && list) {
           root.classList.add('fdzl-killfeed-reading');

@@ -1,5 +1,6 @@
 (() => {
-  const { bounds, channelLink, normalize, shortcut, sourceUrl } = KillfeedLayout;
+  const { bounds, channelLink, dragChanges, edges, gameBarWidth, normalize, shortcut, sourceUrl,
+    alignLatestMessages } = KillfeedLayout;
   const screen = $('killfeed-screen');
   const viewport = $('killfeed-viewport');
   const box = $('killfeed-box');
@@ -13,7 +14,15 @@
   const clearLink = $('killfeed-clear-link');
   const toggles = [$('killfeed-enabled'), $('killfeed-settings-enabled')];
   const coordinates = [...$('killfeed-geometry').querySelectorAll('input')];
-  const handles = [...box.querySelectorAll('button')];
+  const moveHandle = box.querySelector('.killfeed-move');
+  const handles = [moveHandle];
+  for (const edge of edges) {
+    const handle = document.createElement('span');
+    handle.dataset.fdzlKillfeedEdge = edge;
+    handle.setAttribute('aria-hidden', 'true');
+    box.append(handle);
+    handles.push(handle);
+  }
   let state;
   let draft;
   let gesture;
@@ -23,6 +32,11 @@
   let linkTimer;
   let linkRevision = 0;
   let bindingShortcut = false;
+  let zoomFactor = 1;
+  let fitScale = 1;
+  let previewScale = 1;
+  let previewFrame;
+  let pan;
   const measuredList = $('killfeed-preview-list');
   const measuredRow = measuredList.firstElementChild;
   const avatar = preview.querySelector('.fdzl-killfeed-avatar');
@@ -57,20 +71,37 @@
     shortcutInput.textContent = tr(shortcutLabel, binding?.replace('Super', 'Win'));
   }
 
+  function placeFrame() {
+    if (!previewFrame) return;
+    const { x, y, width, height } = previewFrame;
+    const { left, top } = screen.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const snap = (value, origin) => Math.round((origin + value * previewScale) * dpr) / dpr - origin;
+    const frameLeft = snap(x, left);
+    const frameTop = snap(y, top);
+    Object.assign(box.style, { left: frameLeft + 'px', top: frameTop + 'px',
+      width: (snap(x + width, left) - frameLeft) + 'px',
+      height: (snap(y + height, top) - frameTop) + 'px' });
+    box.style.setProperty('--fdzl-outline-width', 1 / dpr + 'px');
+  }
+
   function paint() {
     if (!state) return;
-    const { x, y, width, height, opacity: alpha, textScale: size } = draft || state.settings;
+    const { x, y, width, baseWidth, height, mode, opacity: alpha, textScale: size } = draft || state.settings;
     preview.style.setProperty('--fdzl-opacity', alpha / 100);
     preview.style.setProperty('--fdzl-text-scale', size / 100);
     const display = state.gameDisplay || window.screen;
     const ratio = display.width / display.height;
     viewport.style.setProperty('--fdzl-display-ratio', ratio);
     screen.style.aspectRatio = ratio;
-    const scale = viewport.clientWidth ? screen.clientWidth / display.width : 0;
+    fitScale = Math.min(1, (viewport.offsetWidth - 2) / display.width, (parseFloat(getComputedStyle(viewport).maxHeight) - 2) / display.height);
+    const scale = fitScale * zoomFactor;
     if (scale > 0) {
-      const frame = bounds({ x, y, width, height }, { x: 0, y: 0, width: display.width, height: display.height });
-      Object.assign(box.style, { left: frame.x * scale + 'px', top: frame.y * scale + 'px',
-        width: frame.width * scale + 'px', height: frame.height * scale + 'px' });
+      previewScale = scale;
+      screen.style.width = Math.floor(display.width * scale) + 'px';
+      const frame = previewFrame = bounds({ x, y, width, height }, { x: 0, y: 0, width: display.width, height: display.height });
+      preview.style.setProperty('--fdzl-width-stretch', mode === 'gamebar' ? frame.width / gameBarWidth : width / baseWidth);
+      placeFrame();
       preview.style.setProperty('--fdzl-preview-width', frame.width + 'px');
       preview.style.setProperty('--fdzl-preview-height', frame.height + 'px');
       preview.style.setProperty('--fdzl-preview-scale', scale);
@@ -82,13 +113,7 @@
       const entries = rowHeight > 0 ? Math.min(200, Math.max(2, Math.ceil(available / rowHeight) + 1)) : 2;
       while (measuredList.children.length < entries) measuredList.append(measuredRow.cloneNode(true));
       while (measuredList.children.length > entries) measuredList.lastElementChild.remove();
-      measuredList.scrollTop = measuredList.scrollHeight;
-      const visible = measuredList.getBoundingClientRect();
-      const count = [...measuredList.children].filter(row => {
-        const area = row.getBoundingClientRect();
-        return area.top >= visible.top - .5 && area.bottom <= visible.bottom + .5;
-      }).length;
-      $('killfeed-capacity').textContent = tr('killfeedCapacity', count, display.width, display.height);
+      alignLatestMessages(measuredList);
     }
     $('killfeed-opacity-value').textContent = alpha + '%';
     $('killfeed-text-scale-value').textContent = size + '%';
@@ -97,6 +122,39 @@
     const values = { x, y, width, height };
     for (const control of coordinates) control.value = values[control.name];
   }
+
+  viewport.addEventListener('scroll', placeFrame);
+  $('killfeed-page').addEventListener('scroll', placeFrame);
+  window.addEventListener('resize', paint);
+  viewport.addEventListener('wheel', event => {
+    if (!state || gesture || pan || !event.deltaY) return;
+    event.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    const x = event.clientX - rect.left - viewport.clientLeft;
+    const y = event.clientY - rect.top - viewport.clientTop;
+    const targetX = (viewport.scrollLeft + x) / previewScale;
+    const targetY = (viewport.scrollTop + y) / previewScale;
+    zoomFactor = Math.max(1, Math.min(1.75 / fitScale, zoomFactor * (event.deltaY < 0 ? 1.18 : 1 / 1.18)));
+    paint();
+    viewport.scrollLeft = targetX * previewScale - x;
+    viewport.scrollTop = targetY * previewScale - y;
+  }, { passive: false });
+  viewport.onpointerdown = event => {
+    if (event.button !== 0 || event.target.closest('#killfeed-box')) return;
+    viewport.setPointerCapture(event.pointerId);
+    pan = { id: event.pointerId, x: event.clientX + viewport.scrollLeft, y: event.clientY + viewport.scrollTop };
+    viewport.classList.add('is-panning');
+  };
+  viewport.onpointermove = event => {
+    if (pan?.id !== event.pointerId) return;
+    viewport.scrollLeft = pan.x - event.clientX;
+    viewport.scrollTop = pan.y - event.clientY;
+  };
+  viewport.onpointerup = viewport.onpointercancel = viewport.onlostpointercapture = event => {
+    if (pan?.id !== event.pointerId) return;
+    pan = undefined;
+    viewport.classList.remove('is-panning');
+  };
 
   async function refreshKillfeedGameBar(refresh = false) {
     const refreshButton = $('killfeed-gamebar-refresh');
@@ -132,11 +190,9 @@
       }
     }
     state = value;
-    if (first) for (const input of [...coordinates, ...handles, ...toggles, opacity, textScale, link, shortcutInput, mode]) input.disabled = false;
+    if (first) for (const input of [...coordinates, moveHandle, ...toggles, opacity, textScale, link, shortcutInput, mode]) input.disabled = false;
     mode.value = value.settings.mode;
-    $('killfeed-window-hint').hidden = mode.value === 'gamebar';
     $('killfeed-gamebar-controls').hidden = mode.value !== 'gamebar';
-    $('killfeed-shortcut-hint').hidden = mode.value === 'gamebar';
     $('killfeed-gamebar-shortcut-hint').hidden = mode.value !== 'gamebar';
     if (mode.value === 'gamebar' && last?.mode !== 'gamebar') refreshKillfeedGameBar(true);
     clearShortcut.disabled = !value.settings.shortcut;
@@ -145,6 +201,7 @@
     clearLink.hidden = !link.value;
     if (first || lastDisplay?.width !== value.gameDisplay?.width || lastDisplay?.height !== value.gameDisplay?.height ||
         coordinates.some(input => last[input.name] !== value.settings[input.name]) ||
+        last.baseWidth !== value.settings.baseWidth || last.mode !== value.settings.mode ||
         last.opacity !== value.settings.opacity || last.textScale !== value.settings.textScale) paint();
     statuses();
   }
@@ -285,7 +342,7 @@
   for (const control of coordinates) control.onchange = () => save({ [control.name]: control.valueAsNumber });
 
   for (const handle of handles) {
-    const resize = handle.classList.contains('killfeed-resize');
+    const edge = handle.dataset.fdzlKillfeedEdge || 'move';
     handle.onpointerdown = event => {
       if (!state || gesture || event.button !== 0) return;
       handle.setPointerCapture(event.pointerId);
@@ -295,20 +352,17 @@
       if (!gesture || gesture.id !== event.pointerId) return;
       const dx = (event.clientX - gesture.x) * 100 / screen.clientWidth;
       const dy = (event.clientY - gesture.y) * 100 / screen.clientHeight;
-      const { x, y, width, height } = gesture.layout;
-      draft = normalize(resize
-        ? { width: Math.min(width + dx, 100 - x), height: Math.min(height + dy, 100 - y) }
-        : { x: x + dx, y: y + dy }, gesture.layout);
+      draft = normalize(dragChanges(edge, dx, dy, gesture.layout), gesture.layout);
       paint();
     };
     const finish = event => {
       if (!gesture || gesture.id !== event.pointerId) return;
-      const next = draft;
+      const { layout, x, y } = gesture;
       gesture = undefined;
       draft = undefined;
-      if (event.type === 'pointerup' && next) {
-        const { x, y, width, height } = next;
-        save({ x, y, width, height });
+      if (event.type === 'pointerup') {
+        save(dragChanges(edge, (event.clientX - x) * 100 / screen.clientWidth,
+          (event.clientY - y) * 100 / screen.clientHeight, layout));
       } else {
         paint();
       }
@@ -321,9 +375,7 @@
       const dy = Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp');
       if (!dx && !dy) return;
       event.preventDefault();
-      const { x, y, width, height } = state.settings;
-      save(resize ? { width: Math.min(width + dx, 100 - x), height: Math.min(height + dy, 100 - y) }
-        : { x: x + dx, y: y + dy });
+      save(dragChanges(edge, dx, dy, state.settings));
     };
   }
 

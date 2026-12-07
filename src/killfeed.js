@@ -3,7 +3,8 @@ const { readFileSync } = require('node:fs');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { replaceCrosshairFile } = require('./crosshair-session');
-const { origin, widgetUrl, sourceUrl, shortcut, normalize, bounds, overlayChanges } = require('./killfeed-layout');
+const { origin, widgetUrl, sourceUrl, shortcut, normalize, bounds, dragChanges, overlayChanges, gameBarWidth,
+  alignLatestMessages } = require('./killfeed-layout');
 const showKillfeedEmbeds = require('./killfeed-embeds');
 const showKillfeedControls = require('./killfeed-controls');
 const gameBar = require('./gamebar');
@@ -18,7 +19,8 @@ const icons = Object.fromEntries([...('👤💀🔫📏')].map(emoji => {
   return [emoji, 'data:image/svg+xml;base64,' + image.toString('base64')];
 }));
 const formattingScript = language => '(() => {\n' + aliasesScript + '\n(' + showKillfeedEmbeds.toString() +
-  ')(document, emojiShortcodes, ' + JSON.stringify(icons) + ', ' + JSON.stringify(language) + '); })()';
+  ')(document, emojiShortcodes, ' + JSON.stringify(icons) + ', ' + JSON.stringify(language) + ', ' +
+  alignLatestMessages.toString() + '); })()';
 const channelStatusScript = "(() => { if (window.rpc?.authenticated === false) return {}; " +
   "const name = document.querySelector('[class*=\"Chat_channelName__\"]')?.textContent?.replace(/^\\s*#/, '').trim(); " +
   "const avatar = [...document.querySelectorAll('img.fdzl-killfeed-avatar')].at(-1)?.src; " +
@@ -31,6 +33,9 @@ const controlLabels = {
   uk: { name: 'Налаштування кілфіду', opacity: 'Тло', textScale: 'Текст', move: 'Перемістити', resize: 'Розмір вікна', hide: 'Сховати' },
 };
 const controls = (window, code) => window.webContents.executeJavaScriptInIsolatedWorld(909, [{ code }]);
+const outlinePage = 'data:text/html;charset=utf-8,' + encodeURIComponent(
+  '<meta charset="utf-8"><style>body{margin:0;height:100dvh;box-sizing:border-box;border:2px solid #9dc8f6;' +
+  'background:#9dc8f618;box-shadow:inset 0 0 0 1px #171719}</style>');
 
 function createKillfeed(file, foregroundGame, notify, parent, language = () => 'ru') {
   const gameBarFeed = createKillfeedGameBar();
@@ -44,6 +49,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   let channelName = '';
   let channelAvatar = '';
   let gameDisplay;
+  let gameDisplayId;
   let registered = '';
   let unavailable = '';
   let widgetSession;
@@ -66,11 +72,54 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     const interaction = current.interaction;
     if (!interaction) return;
     current.interaction = undefined;
+    clearInterval(interaction.timer);
+    interaction.outline?.destroy();
     const { window } = current;
     window.setIgnoreMouseEvents(true);
     controls(window, 'globalThis.fdzlKillfeedControls?.close()').catch(() => {});
     if (returnFocus && !interaction.game.focus?.()) window.blur();
     window.setFocusable(false);
+  }
+
+  function displayFor(game) {
+    if (game) {
+      const point = screen.screenToDipPoint({ x: Math.round(game.x), y: Math.round(game.y) });
+      const display = screen.getDisplayNearestPoint(point);
+      gameDisplayId = display.id;
+      return display.bounds;
+    }
+    const previous = screen.getAllDisplays().find(display => display.id === gameDisplayId);
+    if (previous) return previous.bounds;
+    const launcher = parent && !parent.isDestroyed() ? parent.getBounds() : null;
+    return screen.getDisplayNearestPoint(launcher
+      ? { x: Math.round(launcher.x + launcher.width / 2), y: Math.round(launcher.y + launcher.height / 2) }
+      : { x: 0, y: 0 }).bounds;
+  }
+
+  function updateDisplay(display = displayFor(foregroundGame())) {
+    if (gameDisplay?.width === display.width && gameDisplay?.height === display.height) return;
+    gameDisplay = { width: display.width, height: display.height };
+    publish();
+  }
+
+  function drawOutline(interaction, frame) {
+    if (!interaction.outline) {
+      interaction.outline = new BrowserWindow({
+        ...frame, frame: false, transparent: true, focusable: false, show: false, skipTaskbar: true,
+        resizable: false, hasShadow: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      const { outline } = interaction;
+      outline.setIgnoreMouseEvents(true);
+      outline.setAlwaysOnTop(true, 'screen-saver');
+      outline.loadURL(outlinePage).then(() => {
+        if (outline.isDestroyed()) return;
+        interaction.outlineReady = true;
+        if (interaction.drag) outline.showInactive();
+      }).catch(() => {});
+    }
+    interaction.outline.setBounds(frame);
+    if (interaction.outlineReady && !interaction.outline.isVisible()) interaction.outline.showInactive();
   }
 
   function toggleReading() {
@@ -83,7 +132,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     if (current.interaction) return stopReading(current, true);
     const game = foregroundGame();
     if (!game) return;
-    const interaction = current.interaction = { game };
+    const interaction = current.interaction = { game, display: displayFor(game) };
     current.window.setFocusable(true);
     current.window.setIgnoreMouseEvents(false);
     current.window.focus();
@@ -92,22 +141,39 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       JSON.stringify({ opacity: settings.opacity, textScale: settings.textScale }) + ')').catch(() => {
       if (current === overlay && current.interaction === interaction) stopReading(current, true);
     });
+    interaction.timer = setInterval(() => syncControls(current, interaction), 32);
     setTimeout(() => {
       if (current === overlay && current.interaction === interaction && !current.window.isFocused()) stopReading(current, false);
     }, 350);
   }
 
-  function syncControls(current, display) {
-    const interaction = current.interaction;
-    if (!interaction || interaction.polling) return;
+  function syncControls(current, interaction) {
+    if (interaction.polling) return;
     interaction.polling = true;
-    controls(current.window, 'globalThis.fdzlKillfeedControls?.take()').then(actions => {
-      if (current !== overlay || current.interaction !== interaction || !actions || !Object.keys(actions).length) return;
-      return enqueue(async () => {
-        if (current !== overlay) return;
-        const change = overlayChanges(actions, settings, display);
-        if (Object.keys(change).length) await save(change);
-      });
+    controls(current.window, 'globalThis.fdzlKillfeedControls?.take()').then(async actions => {
+      if (current !== overlay || current.interaction !== interaction || !actions) return;
+      const { display } = interaction;
+      const event = actions.finished || actions.drag;
+      if (event) {
+        if (event.id !== interaction.drag?.id) interaction.drag = { id: event.id, layout: settings };
+        const layout = interaction.drag.layout;
+        const change = dragChanges(event.edge, event.x * 100 / display.width, event.y * 100 / display.height, layout);
+        if (actions.finished) {
+          interaction.drag = undefined;
+          try {
+            if (event.x || event.y) await enqueue(() => save(change));
+          } finally {
+            if (interaction.outline && !interaction.outline.isDestroyed()) interaction.outline.hide();
+          }
+        } else if (event.x || event.y || interaction.outline?.isVisible()) {
+          drawOutline(interaction, bounds(normalize(change, layout), display));
+        }
+      } else if (interaction.drag) {
+        interaction.drag = undefined;
+        interaction.outline?.hide();
+      }
+      const change = overlayChanges(actions, settings, display);
+      if (Object.keys(change).length) await enqueue(() => save(change));
     }).catch(() => {}).finally(() => { interaction.polling = false; });
   }
 
@@ -189,8 +255,9 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   }
 
   function style(current) {
+    const stretch = settings.mode === 'window' ? settings.width / settings.baseWidth : 1;
     const css = widgetCss + '\n:root { --fdzl-opacity: ' + settings.opacity / 100 +
-      '; --fdzl-text-scale: ' + settings.textScale / 100 + '; }';
+      '; --fdzl-text-scale: ' + settings.textScale / 100 + '; --fdzl-width-stretch: ' + stretch + '; }';
     current.paint = current.paint.then(async () => {
       if (current !== overlay) return;
       const contents = current.window.webContents;
@@ -247,13 +314,9 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   function syncOverlay() {
     const game = overlay?.interaction?.game || foregroundGame();
     syncShortcut(Boolean(game && overlay?.ready));
-    const point = game ? screen.screenToDipPoint({ x: Math.round(game.x), y: Math.round(game.y) }) : { x: 0, y: 0 };
-    const display = screen.getDisplayNearestPoint(point).bounds;
-    if (game && (gameDisplay?.width !== display.width || gameDisplay?.height !== display.height)) {
-      gameDisplay = { width: display.width, height: display.height };
-      publish();
-    }
-    const frame = settings.mode === 'gamebar' ? { x: 0, y: 0, width: 440, height: 360 } : bounds(settings, display);
+    const display = displayFor(game);
+    updateDisplay(display);
+    const frame = settings.mode === 'gamebar' ? { x: 0, y: 0, width: gameBarWidth, height: 360 } : bounds(settings, display);
     if (!overlay) {
       if (Date.now() >= retryAt) openOverlay(frame);
       return;
@@ -279,7 +342,6 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       if (current.window.isVisible()) current.window.hide();
       return;
     }
-    syncControls(current, display);
     if (Object.keys(frame).some(key => overlay.frame[key] !== frame[key])) {
       overlay.window.setBounds(frame);
       overlay.frame = frame;
@@ -314,7 +376,8 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     const next = normalize(change, settings);
     const changedSource = settings.url !== next.url;
     const changedMode = settings.mode !== next.mode;
-    const changedAppearance = settings.opacity !== next.opacity || settings.textScale !== next.textScale;
+    const changedStretch = next.mode === 'window' && settings.width / settings.baseWidth !== next.width / next.baseWidth;
+    const changedAppearance = changedStretch || settings.opacity !== next.opacity || settings.textScale !== next.textScale;
     try {
       await replaceCrosshairFile(file, JSON.stringify(next));
     } catch {
@@ -344,7 +407,13 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     async start() {
       const saved = await readFile(file, 'utf8').then(JSON.parse).catch(() => null);
       if (stopped) return;
-      settings = normalize(saved && typeof saved === 'object' ? saved : {});
+      if (saved && typeof saved === 'object') {
+        settings = normalize({ ...saved, baseWidth: saved.baseWidth ?? saved.width });
+      }
+      screen.on('display-metrics-changed', onDisplayChanged);
+      screen.on('display-removed', onDisplayChanged);
+      parent?.on('move', onDisplayChanged);
+      updateDisplay();
       sync();
     },
     state,
@@ -353,10 +422,17 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     openGameBar,
     stop() {
       stopped = true;
+      screen.removeListener('display-metrics-changed', onDisplayChanged);
+      screen.removeListener('display-removed', onDisplayChanged);
+      parent?.removeListener('move', onDisplayChanged);
       setup?.destroy();
       sync();
     },
   };
+
+  function onDisplayChanged() {
+    updateDisplay();
+  }
 }
 
 module.exports = createKillfeed;

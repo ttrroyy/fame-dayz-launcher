@@ -1,4 +1,4 @@
-function showKillfeedEmbeds(document, aliases = {}, icons = {}, language = 'ru') {
+function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessages) {
   const messagesSelector = '[class*="Chat_messages__"]';
   const clock = new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
   const calendar = new Intl.DateTimeFormat(language, { dateStyle: 'medium' });
@@ -67,12 +67,22 @@ function showKillfeedEmbeds(document, aliases = {}, icons = {}, language = 'ru')
           typeof chat.renderMessage !== 'function' || typeof chat.forceUpdate !== 'function') continue;
       const render = chat.renderMessage;
       let following = true;
+      let alignedTop;
+      function align() {
+        alignedTop = alignLatestMessages(list);
+      }
       list.tabIndex = -1;
       list.addEventListener('scroll', () => {
         if (document.documentElement.classList.contains('fdzl-killfeed-reading')) {
-          following = list.scrollHeight - list.clientHeight - list.scrollTop <= 2;
+          const previous = following;
+          following = (following && Math.abs(alignedTop - list.scrollTop) <= 1) ||
+            list.scrollHeight - list.clientHeight - list.scrollTop <= 2;
+          if (following && !previous) align();
         }
       });
+      if (document.defaultView?.ResizeObserver) {
+        new document.defaultView.ResizeObserver(() => { if (following) align(); }).observe(list);
+      }
       chat.getSnapshotBeforeUpdate = function () {
         if (following) return null;
         const top = list.scrollTop;
@@ -81,7 +91,7 @@ function showKillfeedEmbeds(document, aliases = {}, icons = {}, language = 'ru')
       };
       // The widget normally jumps to the end and trims to 20 on every update.
       chat.componentDidUpdate = function (_previousProps, _previousState, snapshot) {
-        if (following) list.scrollTop = list.scrollHeight;
+        if (following) align();
         else if (snapshot) {
           const entry = [...list.children].find(row => row.dataset.fdzlMessage === snapshot.anchor);
           const top = entry ? entry.offsetTop - snapshot.offset : snapshot.anchor ? 0 : snapshot.top;

@@ -1,8 +1,10 @@
 const KillfeedLayout = (() => {
   const origin = 'https://streamkit.discord.com';
-  const defaults = { x: 2, y: 7, width: 30, height: 24, opacity: 85, textScale: 120,
+  const gameBarWidth = 440;
+  const defaults = { x: 2, y: 7, width: 30, baseWidth: 30, height: 24, opacity: 85, textScale: 120,
     enabled: false, url: '', shortcut: '', streamkitDisconnected: false, mode: 'window' };
   const clamp = (value, min, max) => Math.min(max, Math.max(min, Math.round(value)));
+  const edges = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
 
   function widgetUrl(value) {
     if (typeof value !== 'string' || value.length > 2048) return '';
@@ -51,6 +53,7 @@ const KillfeedLayout = (() => {
       x: clamp(number('x'), 0, 100 - width),
       y: clamp(number('y'), 0, 100 - height),
       width,
+      baseWidth: clamp(number('baseWidth'), 15, 100),
       height,
       opacity: clamp(number('opacity'), 0, 100),
       textScale: clamp(number('textScale'), 100, 180),
@@ -72,25 +75,49 @@ const KillfeedLayout = (() => {
     };
   }
 
+  function dragChanges(edge, dx, dy, layout) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return {};
+    if (edge === 'move') return { x: layout.x + dx, y: layout.y + dy };
+    if (!edges.includes(edge)) return {};
+    const right = layout.x + layout.width;
+    const bottom = layout.y + layout.height;
+    const x = edge.includes('w') ? clamp(layout.x + dx, 0, right - 15) : layout.x;
+    const y = edge.includes('n') ? clamp(layout.y + dy, 0, bottom - 10) : layout.y;
+    return { x, y,
+      width: (edge.includes('e') ? clamp(right + dx, x + 15, 100) : right) - x,
+      height: (edge.includes('s') ? clamp(bottom + dy, y + 10, 100) : bottom) - y,
+    };
+  }
+
   function overlayChanges(actions, layout, display) {
     const change = {};
     for (const key of ['opacity', 'textScale']) {
       if (Number.isFinite(actions?.[key])) change[key] = actions[key];
     }
-    if (actions?.hide === true) change.enabled = false;
-    for (const key of ['move', 'resize']) {
-      const offset = actions?.[key];
-      if (!Number.isFinite(offset?.x) || !Number.isFinite(offset?.y)) continue;
-      const dx = offset.x * 100 / display.width;
-      const dy = offset.y * 100 / display.height;
-      if (key === 'move') Object.assign(change, { x: layout.x + dx, y: layout.y + dy });
-      else Object.assign(change, { width: Math.min(100 - layout.x, layout.width + dx),
-        height: Math.min(100 - layout.y, layout.height + dy) });
-    }
+    if (actions?.move) Object.assign(change,
+      dragChanges('move', actions.move.x * 100 / display.width, actions.move.y * 100 / display.height, layout));
     return change;
   }
 
-  return { origin, defaults, widgetUrl, sourceUrl, channelLink, shortcut, normalize, bounds, overlayChanges };
+  function alignLatestMessages(list) {
+    list.style.removeProperty('--fdzl-tail-padding');
+    let top = 0;
+    const limit = list.scrollHeight - list.clientHeight;
+    if (limit > 0) {
+      const rows = [...list.children].filter(row => row.offsetHeight);
+      const latest = rows.at(-1);
+      if (latest) {
+        const firstFull = latest.offsetTop + latest.offsetHeight - list.clientHeight;
+        top = (rows.find(row => row.offsetTop >= firstFull) || latest).offsetTop;
+        list.style.setProperty('--fdzl-tail-padding', Math.max(0, top - limit) + 'px');
+      }
+    }
+    list.scrollTop = top;
+    return list.scrollTop;
+  }
+
+  return { origin, defaults, edges, gameBarWidth, widgetUrl, sourceUrl, channelLink, shortcut, normalize, bounds, dragChanges, overlayChanges,
+    alignLatestMessages };
 })();
 
 if (typeof module !== 'undefined') module.exports = KillfeedLayout;

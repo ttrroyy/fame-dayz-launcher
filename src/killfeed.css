@@ -39,10 +39,14 @@
 .killfeed-editor { min-width: 0; display: grid; align-content: start; gap: 10px; padding: 18px; }
 #killfeed-viewport {
   width: min(100%, 900px, calc(60vh * var(--fdzl-display-ratio, 1.7778)));
-  overflow: hidden;
+  overflow: auto;
+  max-height: 60vh;
+  cursor: grab;
+  touch-action: none;
   border: 1px solid var(--edge);
   border-radius: 6px;
 }
+#killfeed-viewport.is-panning { cursor: grabbing; }
 #killfeed-screen {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -53,42 +57,29 @@
 #killfeed-box {
   position: absolute;
   overflow: hidden;
-  outline: 1px solid #d4d4d8;
-  outline-offset: -1px;
   color: #f0f0f1;
+}
+#killfeed-box::after {
+  content: "";
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  box-shadow: inset 0 0 0 var(--fdzl-outline-width, 1px) #d4d4d8;
+  pointer-events: none;
 }
 #killfeed-preview {
   position: absolute;
   inset: 0 auto auto 0;
-  width: var(--fdzl-preview-width, 100%) !important;
+  width: calc(var(--fdzl-preview-width, 100%) / var(--fdzl-width-stretch, 1)) !important;
   height: var(--fdzl-preview-height, 100%) !important;
-  transform: scale(var(--fdzl-preview-scale, 1));
-  transform-origin: top left;
+  transform: scale(var(--fdzl-preview-scale, 1)) scaleX(var(--fdzl-width-stretch, 1));
   overflow: hidden;
   --fdzl-card-accent: #e05320;
 }
-.killfeed-move, .killfeed-resize { position: absolute; min-height: 0; padding: 0; border: 0; touch-action: none; }
+.killfeed-move { position: absolute; min-height: 0; padding: 0; border: 0; touch-action: none; }
 .killfeed-move { inset: 0; width: 100%; height: 100%; border-radius: 0; cursor: grab; }
 .killfeed-move, .killfeed-move:hover:not(:disabled) { background: transparent; }
 .killfeed-move:active { cursor: grabbing; }
-.killfeed-resize {
-  right: 0;
-  bottom: 0;
-  width: 17px;
-  height: 17px;
-  border-radius: 3px 0 0;
-  color: var(--base);
-  background: #d4d4d8;
-  cursor: nwse-resize;
-}
-.killfeed-resize:hover:not(:disabled) { background: #fff; }
-.killfeed-resize::after {
-  content: '';
-  position: absolute;
-  inset: 5px 4px 4px 5px;
-  border-right: 1px solid;
-  border-bottom: 1px solid;
-}
 #killfeed-geometry { display: grid; grid-template-columns: repeat(4, minmax(66px, 95px)); gap: 8px; }
 #killfeed-geometry label { display: grid; gap: 4px; }
 #killfeed-geometry input { width: 100%; }
