@@ -7,6 +7,7 @@
     "test": "node --test",
     "start": "electron .",
     "package": "node build/package.js",
+    "portable:complete": "python build/add-portable-uninstaller.py",
     "installer": "electron-builder --win nsis --x64 --prepackaged dist/FDZL-win32-x64 --publish never"
   },
   "repository": {

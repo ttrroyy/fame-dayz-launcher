@@ -139,6 +139,95 @@ FunctionEnd
         Delete "$INSTDIR\resources\fix\Shaders.zip"
         RMDir "$INSTDIR\resources\fix"
       ${EndIf}
+      !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget"
+        Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.ps1"
+        Delete "$INSTDIR\resources\gamebar-widget\FDZL.GameBar_1.0.3.0_x64.cer"
+        Delete "$INSTDIR\resources\gamebar-widget\FDZL.GameBar_1.0.3.0_x64.msix"
+        Delete "$INSTDIR\resources\gamebar-widget\Install.ps1"
+        Delete "$INSTDIR\resources\gamebar-widget\README.md"
+        !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources"
+          Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\Add-AppDevPackage.psd1"
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\cs-CZ"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\cs-CZ\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\cs-CZ"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\de-DE"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\de-DE\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\de-DE"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\en-US"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\en-US\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\en-US"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\es-ES"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\es-ES\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\es-ES"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\fr-FR"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\fr-FR\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\fr-FR"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\it-IT"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\it-IT\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\it-IT"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ja-JP"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ja-JP\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ja-JP"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ko-KR"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ko-KR\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ko-KR"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\pl-PL"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\pl-PL\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\pl-PL"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\pt-BR"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\pt-BR\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\pt-BR"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ru-RU"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ru-RU\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\ru-RU"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\tr-TR"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\tr-TR\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\tr-TR"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\zh-CN"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\zh-CN\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\zh-CN"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\zh-TW"
+            Delete "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\zh-TW\Add-AppDevPackage.psd1"
+            RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources\zh-TW"
+          ${EndIf}
+          RMDir "$INSTDIR\resources\gamebar-widget\Add-AppDevPackage.resources"
+        ${EndIf}
+        !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Dependencies"
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Dependencies\arm64"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\arm64\Microsoft.NET.Native.Framework.2.2.appx"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\arm64\Microsoft.NET.Native.Runtime.2.2.appx"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\arm64\Microsoft.VCLibs.ARM64.14.00.appx"
+            RMDir "$INSTDIR\resources\gamebar-widget\Dependencies\arm64"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Dependencies\x64"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\x64\Microsoft.NET.Native.Framework.2.2.appx"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\x64\Microsoft.NET.Native.Runtime.2.2.appx"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\x64\Microsoft.VCLibs.x64.14.00.appx"
+            RMDir "$INSTDIR\resources\gamebar-widget\Dependencies\x64"
+          ${EndIf}
+          !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget\Dependencies\x86"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\x86\Microsoft.NET.Native.Framework.2.2.appx"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\x86\Microsoft.NET.Native.Runtime.2.2.appx"
+            Delete "$INSTDIR\resources\gamebar-widget\Dependencies\x86\Microsoft.VCLibs.x86.14.00.appx"
+            RMDir "$INSTDIR\resources\gamebar-widget\Dependencies\x86"
+          ${EndIf}
+          RMDir "$INSTDIR\resources\gamebar-widget\Dependencies"
+        ${EndIf}
+        RMDir "$INSTDIR\resources\gamebar-widget"
+      ${EndIf}
       Push "$INSTDIR\resources\app.asar.unpacked"
       Call un.RemoveFdzlNativeFiles
       RMDir "$INSTDIR\resources"
