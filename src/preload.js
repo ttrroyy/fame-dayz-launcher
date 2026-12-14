@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('fdzl', {
   onAutomaticPing: callback => ipcRenderer.on('automatic-ping', (_event, allowed) => callback(allowed)),
   copyAddress: id => request('copy-address', id),
   library: () => request('library'),
+  pauseWorkshop: paused => request('workshop-pause', paused),
+  workshopState: () => request('workshop-state'),
   libraryAction: (action, id) => request('library-action', action, id),
   workshopAll: (action, picked) => request('workshop-all', action, picked),
   onWorkshopProgress: callback => ipcRenderer.on('workshop-progress', (_event, id, progress) => callback(id, progress)),

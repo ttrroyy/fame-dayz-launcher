@@ -43,15 +43,15 @@ function createKillfeedGameBar(findInstallation = installation, localAppData = p
       await expire();
       return;
     }
+    const resumed = !leaseAt || lastWidget?.session !== state.session;
+    if (resumed) lastImage = undefined;
     const delta = lastWidget?.session === state.session ? state.scroll - lastWidget.scroll : 0;
-    lastWidget = state;
     const bounds = view.getBounds();
     const width = Math.round(state.width);
     const height = Math.round(state.height);
     if (bounds.width !== width || bounds.height !== height) view.setSize(width, height);
     const contents = view.webContents;
-    if (delta || state.foreground !== view.killfeedReading || bounds.width !== width) {
-      view.killfeedReading = state.foreground;
+    if (resumed || delta || state.foreground !== view.killfeedReading || bounds.width !== width) {
       await contents.executeJavaScript(`(() => {
         const root = document.documentElement;
         root.style.setProperty('--fdzl-width-stretch', ${width / gameBarWidth});
@@ -63,7 +63,9 @@ function createKillfeedGameBar(findInstallation = installation, localAppData = p
         }
         root.classList.toggle('fdzl-killfeed-reading', ${state.foreground});
       })()`);
+      view.killfeedReading = state.foreground;
     }
+    lastWidget = state;
     if (run !== generation || view.isDestroyed()) return;
     const image = await contents.capturePage(undefined, { stayHidden: true });
     if (run !== generation || image.isEmpty()) return;

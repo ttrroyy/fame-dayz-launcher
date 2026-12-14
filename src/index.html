@@ -107,6 +107,7 @@
           <div class="mod-action-group">
             <button id="workshop-browse" data-text="openWorkshop"></button>
             <button id="mods-update-all" data-text="updateAllMods"></button>
+            <button id="mods-pause" data-text="workshopPause"></button>
           </div>
           <div class="mod-action-group" role="group" data-title="unsubscribe">
             <button id="mods-unsubscribe-picked" data-text="unsubscribePickedShort" data-title="unsubscribePicked"></button>
@@ -235,6 +236,8 @@
             <option value="gamebar" data-text="crosshairModeGameBar"></option>
           </select>
         </label>
+        <p id="killfeed-admin-status" class="muted" role="status"></p>
+        <button type="button" id="killfeed-admin-enable" data-text="overlayAdminEnable" hidden></button>
         <div id="killfeed-gamebar-controls" hidden>
           <p id="killfeed-gamebar-status" class="muted" role="status"></p>
           <div class="killfeed-actions">
@@ -318,7 +321,6 @@
         </div>
       </details>
     </div>
-    <button type="button" id="cancel-join" data-text="cancel" hidden></button>
     <details id="picked-mods" class="launch-disclosure" name="launch-popover">
       <summary id="picked-mod-count"><svg class="disclosure-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg><span id="picked-mod-label"></span></summary>
       <div class="launch-popover">
@@ -384,7 +386,7 @@
         <div><dt data-text="map"></dt><dd id="server-map"></dd></div>
       </dl>
       <div class="connect">
-        <label id="password-field" hidden><span data-text="serverPassword"></span><input id="password" type="password" maxlength="128"></label>
+        <p id="password-field" class="muted" data-text="passwordInGame" hidden></p>
         <button id="download" data-text="installMods" hidden></button>
         <button id="join-required" class="primary" data-text="installAndJoin" disabled></button>
         <button id="join" data-text="joinPicked" disabled></button>
@@ -401,7 +403,7 @@
     <div class="dialog-head"><button type="button" data-close="updates-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="updates-title" data-text="updates"></h2></div>
     <div class="update-actions">
       <button type="button" id="check-updates" class="primary" data-text="checkUpdates"></button>
-      <button type="button" id="download-update" data-text="downloadUpdate" hidden></button>
+      <button type="button" id="download-update" class="primary" data-text="downloadUpdate" hidden></button>
       <button type="button" id="open-releases" data-text="releasePage"></button>
     </div>
     <p id="update-status" role="status"></p>

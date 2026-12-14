@@ -7,6 +7,7 @@ const rowHeight = parseFloat(getComputedStyle(document.documentElement).getPrope
 const mapNames = { chernarusplus: 'Chernarus', enoch: 'Livonia', sakhal: 'Sakhal', nasdara: 'Nasdara' };
 const modSummaries = new Map();
 const checkedSummaries = new Set();
+const visibleRefreshMs = 120_000;
 const checkedPings = new Map();
 const pingResults = new Map();
 let pingBusy = false;
@@ -51,7 +52,12 @@ let savingSettings = false;
 let savingCrosshairVisibility = false;
 let crosshairDesign = FDZLCrosshair.normalize();
 let displayModes = [];
+let launcherVersion = '';
 let updateResult;
+let nextUpdateCheck = 0;
+const cachedHistory = storage('fdzl-release-history', []);
+let releaseHistory = Array.isArray(cachedHistory) ? cachedHistory.filter(entry =>
+  typeof entry?.version === 'string' && typeof entry.notes === 'string') : [];
 let checkingUpdates = false;
 let refreshing = false;
 let catalogPartial = false;
@@ -142,11 +148,11 @@ const show = (id, visible) => { $(id).hidden = !visible; };
 const fmt = value => numberFormat.format(value);
 const population = row => row.players + ' / ' + row.slots + (row.queue > 0 ? ' (+' + fmt(row.queue) + ')' : '');
 const measuredPing = row => !row.offline && (row.pingSource === 'udp' || row.pingSource === 'steam') &&
-  Number.isFinite(row.ping) && row.ping >= 0 && Date.now() - row.pingCheckedAt < 30_000;
+  Number.isFinite(row.ping) && row.ping >= 0 && Date.now() - row.pingCheckedAt < visibleRefreshMs;
 const pingKey = row => row.id + '/' + row.queryPort;
 const withMeasuredPing = row => {
   const measured = pingResults.get(pingKey(row));
-  const latest = !row.offline && measured && measured.pingCheckedAt > (row.pingCheckedAt || 0) ?
+  const latest = measured && measured.pingCheckedAt > (row.pingCheckedAt || 0) ?
     { ...row, ...measured } : row;
   return Number.isFinite(latest.ping) && !measuredPing(latest) ? { ...latest, ping: null, pingSource: undefined } : latest;
 };
@@ -269,10 +275,10 @@ function updateServerList(anchor, remainder = 0) {
     if (countryFilter && row.country !== countryFilter && !(row.offline && (saved || recent || query))) return false;
     if (saved && !favorites.has(row.id) || recent && !played[row.id]) return false;
     if (map && row.map !== map || version && row.version !== version) return false;
-    if (populated && !row.players || unlocked && row.password || notFull && row.players >= row.slots) return false;
+    if (populated && !row.players && !(query && row.offline) || unlocked && row.password || notFull && row.players >= row.slots) return false;
     if (mods && (mods === 'modded') !== row.modded || camera && (camera === '1') !== row.firstPerson) return false;
     if (query && ![row.name, row.map, mapName(row.map), row.id].some(value => value.toLowerCase().includes(query))) return false;
-    if (maxPing && (!measuredPing(row) || row.ping > maxPing)) {
+    if (maxPing && !(query && row.offline) && (!measuredPing(row) || row.ping > maxPing)) {
       if (!row.offline) pendingPingRows.push(row);
       return false;
     }
@@ -312,7 +318,7 @@ function updateServerList(anchor, remainder = 0) {
 function renderServerStatus() {
   const official = rows.reduce((count, row) => count + Number(row.official), 0);
   const players = rows.reduce((count, row) => count + row.players, 0);
-  label('status', tr('playerCountTitle', fmt(players)));
+  label('status', tr('playerCountTitle', fmt(players), launcherVersion));
   label('range', tr('serverCount', fmt(visibleRows.length)));
   label('server-counts', [
     refreshing ? tr('updating') : catalogError ? tr('offlineCatalog') : catalogPartial ? tr('partialCatalog') : '',
@@ -383,6 +389,12 @@ function serverRow(server) {
   const name = button('', server.name + ' · ' + server.id, () => openServer(server), 'row-name');
   name.dataset.key = 'name';
   const title = document.createElement('strong');
+  if (server.offline) {
+    const offline = document.createElement('span');
+    offline.className = 'network-offline';
+    offline.title = tr('cachedServer');
+    title.append(offline);
+  }
   if (server.password) {
     const lock = document.createElement('span');
     lock.className = 'icon lock';
@@ -451,15 +463,58 @@ function fileSize(bytes) {
 
 const libraryState = new Map();
 const workshopProgress = new Map();
+let workshopPaused = false;
+let pollingWorkshop = false;
+
+function setWorkshopPaused(value) {
+  workshopPaused = value;
+  const key = value ? 'workshopResume' : 'workshopPause';
+  $('mods-pause').dataset.text = key;
+  label('mods-pause', tr(key));
+}
+
+$('mods-pause').onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    setWorkshopPaused(await api.pauseWorkshop(!workshopPaused));
+    updateLibrary();
+  } catch (error) { setStatus('library-status', readable(error), true); }
+  finally { button.disabled = false; }
+};
+
+async function pollWorkshop() {
+  if (pollingWorkshop || libraryBusy) return;
+  pollingWorkshop = true;
+  try {
+    const state = await api.workshopState();
+    if (!state || libraryBusy || tab !== 'mods') return;
+    if (!$('mods-pause').disabled) setWorkshopPaused(state.paused);
+    const items = new Map(state.items.map(item => [item.id, item]));
+    if (items.size !== library.length || library.some(mod => items.get(mod.id)?.updating !== mod.updating)) {
+      await loadLibrary();
+      return;
+    }
+    for (const mod of library) {
+      if (!modBusy(mod)) continue;
+      mod.progress = items.get(mod.id)?.progress;
+      const row = $('library').querySelector('tr[data-id="' + mod.id + '"]');
+      if (row) renderModDownload(row, mod);
+    }
+  } catch (error) { setStatus('library-status', readable(error), true); }
+  finally { pollingWorkshop = false; }
+}
 
 function renderModDownload(row, mod) {
-  const progress = workshopProgress.get(mod.id);
+  const progress = workshopProgress.get(mod.id) || mod.progress;
+  const percent = progress?.total ? Math.floor(100 * progress.downloaded / progress.total) : 0;
   const state = row.querySelector('.mod-state');
-  state.textContent = progress ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod);
+  state.textContent = modBusy(mod) ? (workshopPaused ? 'Ⅱ ' : '') + percent + '% · ' +
+    (progress ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod)) : modState(mod);
   state.title = state.textContent;
-  row.style.setProperty('--mod-progress', progress ? 100 * progress.downloaded / progress.total + '%' : '0%');
+  row.style.setProperty('--mod-progress', percent + '%');
   // Dim only brand-new downloads; updates of installed mods stay at full brightness.
-  row.classList.toggle('mod-new', modBusy(mod) && !mod.installed);
+  row.classList.toggle('mod-new', modBusy(mod) && !mod.wasInstalled && !mod.installed);
 }
 
 api.onWorkshopProgress((id, progress) => {
@@ -552,7 +607,11 @@ function libraryRow(mod) {
   const remove = iconButton('close', tr('unsubscribe'), () => confirmUnsubscribe(mod));
   reload.disabled = mod.updating || libraryState.has(mod.id);
   folder.disabled = !mod.installed;
-  actions.append(reload, folder, remove);
+  if (modBusy(mod)) {
+    const stop = button('■', tr('workshopStop'), () => confirmUnsubscribe(mod));
+    stop.disabled = libraryState.get(mod.id) === 'unsubscribe';
+    actions.append(stop);
+  } else actions.append(reload, folder, remove);
   return row;
 }
 
@@ -630,10 +689,10 @@ function paintMeasuredPings() {
 }
 
 async function updateVisiblePings() {
-  if (!automaticPingAllowed || Date.now() < automaticPingReadyAt || pingBusy || queuedRows || !serverTab() || scrolling) return;
+  if (document.hidden || refreshing || !automaticPingAllowed || Date.now() < automaticPingReadyAt || pingBusy || queuedRows || !serverTab() || scrolling) return;
   const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
   const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
-  const eligible = row => !row.offline && Number.isInteger(row.queryPort) &&
+  const eligible = row => Number.isInteger(row.queryPort) &&
     row.queryPort > 0 && (checkedPings.get(pingKey(row)) || 0) <= Date.now();
   const capacity = Math.min(16, options.threads || 8);
   const inView = visibleRows.slice(offset, offset + limit);
@@ -646,13 +705,13 @@ async function updateVisiblePings() {
   if (!targets.size) return;
   const cycle = catalogCycle;
   pingBusy = true;
-  for (const key of targets.keys()) checkedPings.set(key, Date.now() + 20_000);
+  for (const key of targets.keys()) checkedPings.set(key, Date.now() + visibleRefreshMs);
   try {
     await Promise.all([...targets.values()].map(async row => {
       const measured = await api.serverPing(row.id, row.queryPort).catch(() => null);
       if (measured?.paused) {
         checkedPings.delete(pingKey(row));
-      } else if (automaticPingAllowed && cycle === catalogCycle) {
+      } else if (measured && automaticPingAllowed && cycle === catalogCycle) {
         pingResults.set(pingKey(row), { ping: null, pingSource: undefined, ...measured, pingCheckedAt: Date.now() });
         paintMeasuredPings();
       }
@@ -748,6 +807,8 @@ async function refreshOne(server, control) {
   control.disabled = true;
   try {
     const latest = { ...await api.refreshServer(server.id), pingCheckedAt: Date.now() };
+    checkedPings.set(pingKey(latest), Date.now() + visibleRefreshMs);
+    pingResults.delete(pingKey(server));
     setRows(rows.map(row => row.id === latest.id ? latest : row));
   } catch (error) {
     pingResults.set(pingKey(server), { ping: null, pingSource: undefined, pingCheckedAt: Date.now() });
@@ -758,32 +819,9 @@ async function refreshOne(server, control) {
   }
 }
 
-let refreshingVisible = false;
-let lastVisibleRefresh = 0;
-// Re-query players and ping for the rows on screen so they are fresh the moment the window regains focus.
-async function refreshVisibleServers() {
-  if (refreshingVisible || refreshing || !serverTab() || !rows.length) return;
-  if (Date.now() - lastVisibleRefresh < 800) return;
-  const scroll = $('server-scroll');
-  const offset = Math.max(0, Math.floor(scroll.scrollTop / rowHeight));
-  const limit = Math.ceil(scroll.clientHeight / rowHeight) + 1;
-  const inView = visibleRows.slice(offset, offset + limit).filter(row => !row.offline);
-  if (selected && $('server-dialog').open && !selected.offline) inView.unshift(selected);
-  const targets = inView.slice(0, Math.min(16, options.threads || 8));
-  if (!targets.length) return;
-  refreshingVisible = true;
-  lastVisibleRefresh = Date.now();
-  const cycle = catalogCycle;
-  try {
-    const refreshed = new Map();
-    await Promise.all(targets.map(async row => {
-      const latest = await api.refreshServer(row.id).catch(() => null);
-      if (latest && cycle === catalogCycle) refreshed.set(latest.id, { ...latest, pingCheckedAt: Date.now() });
-    }));
-    if (refreshed.size && cycle === catalogCycle) applyServerDetails(refreshed, []);
-  } finally {
-    refreshingVisible = false;
-  }
+// Focus, restore and scrolling all use the same per-address cooldown.
+function refreshVisibleServers() {
+  if (!document.hidden && serverTab()) scheduleVisibleDetails();
 }
 
 const statusTimers = new Map();
@@ -852,13 +890,15 @@ function openServer(server) {
   pendingMods = false;
   requestingMods = false;
   revision++;
-  $('password').value = '';
   $('server-mod-list').open = true;
   setStatus('copy-status', '');
   renderDetails();
   $('server-dialog').showModal();
-  if (server.provisional) refreshOne(server, document.createElement('button'));
-  loadMods();
+  if ((server.provisional || server.offline) && !(Date.now() - server.pingCheckedAt < visibleRefreshMs)) {
+    refreshOne(server, document.createElement('button')).then(() => {
+      if (selected?.id === server.id) loadMods();
+    });
+  } else loadMods();
 }
 
 async function loadMods() {
@@ -919,7 +959,7 @@ async function refresh() {
 
 function updateLibrary() {
   const query = $('mod-search').value.trim().toLowerCase();
-  const tier = mod => pickedMods.has(mod.id) ? 0 : modBusy(mod) ? 1 : 2;
+  const tier = mod => modBusy(mod) ? 0 : pickedMods.has(mod.id) ? 1 : 2;
   visibleMods = library.filter(mod => !query || (mod.name + ' ' + mod.id).toLowerCase().includes(query))
     .sort((a, b) => tier(a) - tier(b) || collator.compare(a.name, b.name));
   label('library-count', tr('modCount', fmt(visibleMods.length)));
@@ -953,14 +993,16 @@ async function libraryAction(action, mod) {
     catch (error) { setStatus('library-status', readable(error), true); }
     return;
   }
-  if (mod && libraryState.has(mod.id)) return;
+  if (mod && libraryState.has(mod.id) && action !== 'unsubscribe') return;
   if (mod) libraryState.set(mod.id, action);
   if (action === 'download') setStatus('library-status', tr('downloading') + ' · ' + mod.name);
   updateLibrary();
   try {
     const error = await api.libraryAction(action, mod?.id);
+    if (error === false) return;
     if (error) throw new Error(error);
     if (action === 'unsubscribe') {
+      if (queuedJoin?.modIds?.has(mod.id)) queuedJoin.cancelled = true;
       pickedMods.delete(mod.id);
       savePickedMods();
     }
@@ -969,7 +1011,7 @@ async function libraryAction(action, mod) {
   } catch (error) {
     setStatus('library-status', readable(error));
   } finally {
-    if (mod) libraryState.delete(mod.id);
+    if (mod && libraryState.get(mod.id) === action) libraryState.delete(mod.id);
     if (action === 'download') workshopProgress.delete(mod.id);
     updateLibrary();
   }
@@ -988,7 +1030,7 @@ function confirmAction(title, copy, action) {
 }
 
 function confirmUnsubscribe(mod) {
-  confirmAction(tr('unsubscribe'), tr('unsubscribeConfirm', mod.name), () => libraryAction('unsubscribe', mod));
+  confirmAction(tr(modBusy(mod) ? 'workshopStop' : 'unsubscribe'), tr('unsubscribeConfirm', mod.name), () => libraryAction('unsubscribe', mod));
 }
 
 function settingsValues() {
@@ -1037,7 +1079,11 @@ const nicknameSegments = new Intl.Segmenter();
 function profilePreview() {
   const field = $('profile');
   const preview = $('profile-preview');
-  const graphemes = [...nicknameSegments.segment(field.value)].map(item => item.segment);
+  const displayName = field.value.replace(/:([+\w-]+):/gu, (original, name) => {
+    const key = name.toLowerCase();
+    return Object.hasOwn(emojiShortcodes, key) ? emojiShortcodes[key] : original;
+  });
+  const graphemes = [...nicknameSegments.segment(displayName)].map(item => item.segment);
   let hasEmoji = false;
   preview.replaceChildren(...graphemes.map(part => {
     if (!/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(part)) return part;
@@ -1060,18 +1106,6 @@ function profilePreview() {
 
 function expandEmoji(event) {
   if (event.isComposing) return;
-  const field = $('profile');
-  const cursor = field.selectionStart;
-  const replace = value => value.replace(/:([+\w-]+):/gu, (original, name) => {
-    const key = name.toLowerCase();
-    return Object.hasOwn(emojiShortcodes, key) ? emojiShortcodes[key] : original;
-  });
-  const updated = replace(field.value);
-  if (updated !== field.value) {
-    const nextCursor = replace(field.value.slice(0, cursor)).length;
-    field.value = updated;
-    field.setSelectionRange(nextCursor, nextCursor);
-  }
   profilePreview();
 }
 
@@ -1258,11 +1292,13 @@ function updateCrosshairModeOptions() {
 function updateOverlayAdmin() {
   label('overlay-admin-status', tr(admin ? 'overlayAdminActive' : 'overlayAdminInactive'));
   show('overlay-admin-enable', !admin);
+  label('killfeed-admin-status', tr(admin ? 'overlayAdminActive' : 'overlayAdminInactive'));
+  show('killfeed-admin-enable', !admin);
 }
 
-$('overlay-admin-enable').onclick = async () => {
+$('killfeed-admin-enable').onclick = $('overlay-admin-enable').onclick = async () => {
   const button = $('overlay-admin-enable');
-  button.disabled = true;
+  button.disabled = $('killfeed-admin-enable').disabled = true;
   label('overlay-admin-status', '');
   try {
     const result = await api.relaunchAdmin();
@@ -1270,8 +1306,9 @@ $('overlay-admin-enable').onclick = async () => {
     updateOverlayAdmin();
   } catch (error) {
     label('overlay-admin-status', readable(error));
+    label('killfeed-admin-status', readable(error));
   } finally {
-    button.disabled = false;
+    button.disabled = $('killfeed-admin-enable').disabled = false;
   }
 };
 
@@ -1430,7 +1467,7 @@ setInterval(() => {
 
 function renderUpdates() {
   const history = $('release-history');
-  history.replaceChildren(...(updateResult?.history || []).map(entry => {
+  history.replaceChildren(...releaseHistory.map(entry => {
     const article = document.createElement('article');
     const title = document.createElement('h3');
     title.textContent = 'FDZL ' + entry.version;
@@ -1443,7 +1480,8 @@ function renderUpdates() {
   label('update-status', checkingUpdates ? tr('updatesWorking') : !updateResult ? '' : !updateResult.latest ?
     tr('updateUnavailable') : updateResult.available ? tr('updateAvailable', updateResult.latest) :
       tr('latestVersion', updateResult.current));
-  show('download-update', !checkingUpdates && Boolean(updateResult?.downloadAvailable));
+  show('check-updates', !updateResult?.available);
+  show('download-update', Boolean(updateResult?.available));
 }
 
 for (const control of document.querySelectorAll('[data-window]')) control.onclick = () => api.window(control.dataset.window);
@@ -1534,10 +1572,15 @@ $('mod-reset').onclick = () => {
   $('mod-search').oninput();
 };
 $('settings').onclick = openSettings;
-$('updates').onclick = () => $('updates-dialog').showModal();
+$('updates').onclick = () => {
+  $('updates-dialog').showModal();
+  renderUpdates();
+  if (Date.now() >= nextUpdateCheck) checkUpdates();
+};
 $('open-releases').onclick = () => api.openReleases().catch(error => label('update-status', readable(error)));
 $('download-update').onclick = async event => {
   const control = event.currentTarget;
+  if (!updateResult?.downloadAvailable) return $('open-releases').click();
   const check = $('check-updates');
   control.disabled = true;
   check.disabled = true;
@@ -1549,19 +1592,33 @@ $('download-update').onclick = async event => {
     check.disabled = false;
   }
 };
-$('check-updates').onclick = async event => {
-  const control = event.currentTarget;
+$('check-updates').onclick = checkUpdates;
+async function checkUpdates() {
+  const control = $('check-updates');
+  if (checkingUpdates || control.disabled || Date.now() < nextUpdateCheck) return;
+  $('download-update').disabled = true;
   control.disabled = true;
   checkingUpdates = true;
   renderUpdates();
-  try { updateResult = await api.checkUpdates(); }
-  catch { updateResult = { latest: null }; }
+  try {
+    const result = await api.checkUpdates();
+    if (!result.latest) throw new Error();
+    updateResult = result;
+    if (result.history.length) {
+      const versions = new Set(result.history.map(entry => entry.version));
+      releaseHistory = [...result.history, ...releaseHistory.filter(entry => !versions.has(entry.version))];
+      try { localStorage.setItem('fdzl-release-history', JSON.stringify(releaseHistory)); } catch {}
+    }
+  } catch { updateResult = { latest: null }; }
   finally {
+    const cooldown = updateResult.latest ? 300000 : 30000;
+    nextUpdateCheck = Date.now() + cooldown;
     checkingUpdates = false;
-    control.disabled = false;
+    $('download-update').disabled = false;
+    setTimeout(() => { if (!checkingUpdates) control.disabled = false; }, cooldown);
     renderUpdates();
   }
-};
+}
 $('settings-form').oninput = settingsChanged;
 function hotkeyName(key) {
   if (key >= 48 && key <= 57 || key >= 65 && key <= 90) return String.fromCharCode(key);
@@ -1614,6 +1671,7 @@ async function workshopAll(action, control, picked) {
   try {
     const accepted = await api.workshopAll(action, picked);
     if (action === 'unsubscribe') {
+      if (accepted.some(id => queuedJoin?.modIds?.has(id))) queuedJoin.cancelled = true;
       for (const id of accepted) pickedMods.delete(id);
       savePickedMods();
       updateLibrary();
@@ -1649,7 +1707,6 @@ $('server-dialog').addEventListener('close', () => {
   selected = null;
   pendingMods = false;
   requestingMods = false;
-  $('password').value = '';
 });
 async function requestInstall() {
   if (!selected || requestingMods) return;
@@ -1678,14 +1735,9 @@ $('join').onclick = () => startJoin([...pickedMods]);
 
 async function startJoin(picked, installFirst = false) {
   if (!selected || joining || stoppingGame) return;
-  const { id, password: locked } = selected;
-  const password = $('password').value;
-  if (locked && !password) {
-    $('password').focus();
-    joinState = { key: 'enterPassword' };
-    renderDetails();
-    return;
-  }
+  const { id } = selected;
+  const password = '';
+  installFirst ||= picked == null && Boolean(selected.offline || selected.provisional);
   $('server-dialog').close();
   return runLaunch({ id, password, picked, installFirst });
 }
@@ -1766,13 +1818,13 @@ async function runLaunch({ id, address, password, picked, favorite = false, inst
     if (job.cancelled) return;
     if (installFirst) {
       queuedJoin = job;
-      show('cancel-join', true);
       log('requestingWorkshop');
-      await api.download(id);
-      const deadline = Date.now() + 20 * 60_000;
+      job.modIds = new Set(await api.download(id));
+      let deadline = Date.now() + 20 * 60_000;
       while (!job.cancelled) {
         const missing = (await api.mods(id)).filter(mod => !mod.installed).length;
         if (!missing) break;
+        if (workshopPaused) deadline += 2000;
         if (Date.now() > deadline) throw new Error(tr('workshopTimeout'));
         log('waitingWorkshopCount', fmt(missing));
         await new Promise(resolve => setTimeout(resolve, 2000));
@@ -1782,7 +1834,6 @@ async function runLaunch({ id, address, password, picked, favorite = false, inst
         return;
       }
       queuedJoin = null;
-      show('cancel-join', false);
       log('modsReady');
       if (installOnly) return;
     }
@@ -1819,7 +1870,6 @@ async function runLaunch({ id, address, password, picked, favorite = false, inst
     }
   } finally {
     queuedJoin = null;
-    show('cancel-join', false);
     joining = false;
     activeLaunch = undefined;
     showPickedCount();
@@ -1848,10 +1898,6 @@ $('stop-dayz').onclick = async () => {
     showPickedCount();
     if (selected) renderDetails();
   }
-};
-$('cancel-join').onclick = () => {
-  if (queuedJoin) queuedJoin.cancelled = true;
-  show('cancel-join', false);
 };
 
 $('launch-picked').onclick = () => runLaunch({ picked: [...pickedMods] });
@@ -1927,11 +1973,13 @@ for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('sc
 }, { passive: true });
 window.addEventListener('focus', () => { if (tab === 'mods' && Date.now() >= tabReadyAt) loadLibrary(); });
 window.addEventListener('focus', refreshVisibleServers);
+document.addEventListener('visibilitychange', refreshVisibleServers);
 window.addEventListener('resize', () => {
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(() => { frame = 0; paint(tab === 'mods' ? 'mods' : 'servers'); });
 });
 setInterval(() => {
+  if (tab === 'mods' && !document.hidden) pollWorkshop();
   if (pendingMods && !requestingMods) loadMods();
   if (serverTab()) {
     if (queuedRows && !scrolling) scheduleCatalogPaint();
@@ -1946,7 +1994,7 @@ api.onAutomaticPing(allowed => {
   if (allowed) {
     automaticPingReadyAt = Date.now() + 240;
     setTimeout(scheduleVisibleDetails, 250);
-  } else checkedPings.clear();
+  }
 });
 api.onSteamReady(() => {
   if (tab === 'mods') loadLibrary();
@@ -1960,6 +2008,8 @@ restoreFilters();
 setLanguage(language);
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
+  launcherVersion = result.version;
+  renderServerStatus();
   showCrosshairInGame.checked = Boolean(options.crosshairEnabled);
   showCrosshairInGame.disabled = false;
   admin = Boolean(result.admin);

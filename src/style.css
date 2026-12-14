@@ -114,6 +114,10 @@ details:not([open]) > :is(.launch-popover, .language-menu) { display: none; }
 [data-icon="restore"] { --glyph: 16; }
 [data-icon="lock"] { --glyph: 17; }
 [data-icon="copy"] { --glyph: 18; }
+.network-offline {
+  display: inline-block; vertical-align: -3px; margin-right: 5px; width: 16px; height: 16px;
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23efa099' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M1 5Q8 -1 15 5M3 8Q6 5 10 6M5 11Q6 10 7 10M7 13h.2M10 10l4 4m0 -4l-4 4'/%3E%3C/svg%3E");
+}
 .lock { margin-right: 5px; vertical-align: -3px; color: #aeb0ba; }
 .tabs { flex: none; display: flex; gap: 17px; padding: 0 14px; border-bottom: 1px solid var(--edge); background: var(--base); }
 .tabs button { border: 0; border-radius: 0; border-bottom: 2px solid transparent; padding: 0 3px; min-height: 48px; font-size: 22px; color: var(--muted); background: transparent; }
@@ -201,14 +205,15 @@ tbody tr:not(.spacer-row):hover { background: #222225; }
 td.row-actions { padding-inline: 3px; white-space: nowrap; text-align: center; }
 .row-actions .symbol { vertical-align: middle; }
 .library .click-row {
-  background-image: linear-gradient(#414148, #414148);
+  background-image: linear-gradient(#9dc8f6, #9dc8f6);
   background-repeat: no-repeat;
   background-position: left bottom;
-  background-size: var(--mod-progress, 0%) 3px;
+  background-size: var(--mod-progress, 0%) 4px;
   transition: background-size .25s ease;
 }
 .library .click-row:hover { background-color: #222225; }
-.library .click-row.mod-new { opacity: .55; }
+.library .click-row.mod-new .row-name { opacity: .8; }
+#mods-pause { white-space: normal; padding-block: 5px; }
 .mod-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .empty { text-align: center; padding: 55px 15px 20px; }
 .empty h2, .dialog-head h2 { font-size: 21px; margin-bottom: 5px; }
@@ -359,6 +364,8 @@ dialog form { display: grid; gap: 12px; }
 .profile-field input.emoji-inline { color: transparent; caret-color: var(--ink); }
 .profile-preview { position: absolute; inset: 1px; padding: 0 8px; overflow: hidden; white-space: pre;
   font: 13px/29px "Bahnschrift", "Segoe UI Emoji", "Segoe UI", sans-serif; pointer-events: none; }
+.profile-field input.emoji-inline:focus { color: var(--ink); }
+.profile-field input:focus + .profile-preview { position: static; }
 .profile-glyph { position: relative; color: transparent; }
 .profile-glyph img { position: absolute; left: 50%; top: calc(50% - 1px); width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

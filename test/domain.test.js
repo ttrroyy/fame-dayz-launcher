@@ -76,10 +76,15 @@ test('BattlEye arguments use the game port and preserve Workshop order', () => {
   assert.throws(() => launchArguments(server, ['D:\\invalid;name'], ''), /недопустимый/u);
 });
 
+test('Discord shortcodes remain literal in DayZ arguments', () => {
+  const name = ':crossed_swords: Survivor';
+  assert.equal(launchArguments(null, [], '', { profile: name }).at(-1), '-name=' + name);
+});
+
 test('standalone launch can use picked mods and safely tokenized parameters', () => {
   assert.deepEqual(launchArguments(null, ['D:\\Steam Library\\1'], '', {
     profile: '⚔️ Player', parameters: '-world=empty -profiles="D:\\My Profile"',
-  }), ['0', '1', '0', '-exe', 'DayZ_x64.exe', '-name=⚔️ Player',
+  }), ['0', '1', '0', '-exe', 'DayZ_x64.exe', '-name=:crossed_swords: Player',
     '-world=empty', '-profiles=D:\\My Profile', '-mod=D:\\Steam Library\\1']);
   assert.throws(() => launchParameters('-world="empty'), /кавычки/u);
   assert.throws(() => launchParameters('-exe=Other.exe'), /задаёт FDZL/u);

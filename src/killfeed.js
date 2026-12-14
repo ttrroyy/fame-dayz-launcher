@@ -37,7 +37,7 @@ const outlinePage = 'data:text/html;charset=utf-8,' + encodeURIComponent(
   '<meta charset="utf-8"><style>body{margin:0;height:100dvh;box-sizing:border-box;border:2px solid #9dc8f6;' +
   'background:#9dc8f618;box-shadow:inset 0 0 0 1px #171719}</style>');
 
-function createKillfeed(file, foregroundGame, notify, parent, language = () => 'ru') {
+function createKillfeed(file, foregroundGame, notify, parent, language = () => 'ru', desktop = {}) {
   const gameBarFeed = createKillfeedGameBar();
   let settings = normalize();
   let work = Promise.resolve();
@@ -61,11 +61,11 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   function closeOverlay() {
     const current = overlay;
     gameBarFeed.clear().catch(() => {});
-    if (current?.interaction) stopReading(current, current.window.isFocused());
+    if (current?.interaction) stopReading(current, !current.window.isDestroyed() && current.window.isFocused());
     overlay = undefined;
     channelName = '';
     channelAvatar = '';
-    current?.window.destroy();
+    if (current && !current.window.isDestroyed()) current.window.destroy();
   }
 
   function stopReading(current, returnFocus) {
@@ -75,6 +75,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     clearInterval(interaction.timer);
     interaction.outline?.destroy();
     const { window } = current;
+    if (window.isDestroyed()) return;
     window.setIgnoreMouseEvents(true);
     controls(window, 'globalThis.fdzlKillfeedControls?.close()').catch(() => {});
     if (returnFocus && !interaction.game.focus?.()) window.blur();
@@ -295,6 +296,8 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       closeOverlay();
       publish();
     };
+    current.fail = fail;
+    widget.once('closed', fail);
     widget.webContents.once('render-process-gone', fail);
     widget.loadURL(settings.url).then(async () => {
       if (current !== overlay) return;
@@ -327,6 +330,9 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       current.window.webContents.executeJavaScript(channelStatusScript).then(result => {
         if (overlay !== current) return;
         const name = typeof result?.name === 'string' ? result.name : '';
+        if (name) current.disconnectedAt = 0;
+        else if (channelName) current.disconnectedAt = Date.now();
+        if (current.disconnectedAt && Date.now() - current.disconnectedAt > 15000) return current.fail();
         const avatar = name && typeof result.avatar === 'string' && discordAvatar.test(result.avatar) ? result.avatar : '';
         if (name === channelName && avatar === channelAvatar) return;
         channelName = name;
@@ -346,7 +352,16 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       overlay.window.setBounds(frame);
       overlay.frame = frame;
     }
-    if (overlay.ready && !overlay.window.isVisible()) overlay.window.showInactive();
+    if (!current.ready) return;
+    if (!current.window.isVisible()) {
+      current.window.showInactive();
+      current.nextRaise = 0;
+    }
+    if (!current.interaction && Date.now() >= (current.nextRaise || 0)) {
+      current.nextRaise = Date.now() + 1000;
+      if (desktop.raiseOverlay) desktop.raiseOverlay(current.window.getNativeWindowHandle());
+      else current.window.setAlwaysOnTop(true, 'screen-saver');
+    }
   }
 
   function sync() {

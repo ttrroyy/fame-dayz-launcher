@@ -134,6 +134,12 @@ function exclusiveDirect3D() {
   return queryNotificationState(state) === 0 && state.readInt32LE() === 3; // QUNS_RUNNING_D3D_FULL_SCREEN
 }
 
+function raiseOverlay(handle) {
+  const hwnd = koffi.decode(handle, 'void *');
+  // HWND_TOPMOST, preserve size, position, focus and owner order.
+  return hwnd && Boolean(placeOverlayWindow(hwnd, -1, 0, 0, 0, 0, 0x0213));
+}
+
 function positionOverlay(handle, center, raise) {
   const previous = setDpiContext(-4);
   try { return placeOverlay(handle, center, raise); }
@@ -195,5 +201,5 @@ function dismissBattleyeDialog() {
   return dismissed;
 }
 
-module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, killfeedGame, exclusiveDirect3D, positionOverlay,
+module.exports = { displayChoices, resolveMode, switchMode, dayzCenter, killfeedGame, exclusiveDirect3D, positionOverlay, raiseOverlay,
   fitDayzWindow, isAdmin, dismissBattleyeDialog };

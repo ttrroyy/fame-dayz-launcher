@@ -122,24 +122,34 @@ async function resolveDirect(address) {
   return id;
 }
 
-function verifyServer(server) {
+function verifyServer(server, signal) {
   if (!verification.has(server.id)) {
     const task = (async () => {
-      const direct = await pingServer(server);
+      const direct = await pingServer(server, 3, signal);
       if (direct && direct.official === server.official && filterCatalog([direct]).length) return direct;
       if (steam) {
-        const reply = await steam.ping(server, false);
+        const reply = await steam.ping(server, false, signal).catch(() => null);
         if (reply) return reply;
       }
       return direct;
     })().then(latest => {
-      if (!latest || !catalog.has(server.id) && !directServers.has(server.id)) throw new Error('Сервер не ответил на запрос.');
+      if (signal?.aborted) return server;
+      if (!catalog.has(server.id) && !directServers.has(server.id)) throw new Error('Сервер не ответил на запрос.');
+      if (!latest) {
+        const offline = offlineServer(server);
+        if (catalog.has(server.id)) catalog.set(server.id, offline);
+        else directServers.set(server.id, offline);
+        const { workshopMods: _mods, ...details } = offline;
+        return details;
+      }
       if (!filterCatalog([latest]).length || server.official !== latest.official) {
         throw new Error('Сервер прислал недействительные данные.');
       }
       const sameTitle = titleKey(server) === titleKey(latest);
+      if (server.offline || !sameTitle) modRequests.delete(latest.id + '/' + latest.queryPort);
+      const workshopMods = sameTitle && latest.modded ? server.workshopMods : undefined;
       const merged = withCountry({
-        ...latest,
+        ...latest, workshopMods,
         modCount: latest.modded ? (sameTitle ? server.modCount : undefined) : 0,
         modNames: latest.modded && sameTitle ? server.modNames : [],
       });
@@ -147,7 +157,8 @@ function verifyServer(server) {
         verified.set(merged.id, merged);
         catalog.set(merged.id, merged);
       } else directServers.set(merged.id, merged);
-      return merged;
+      const { workshopMods: _mods, ...details } = merged;
+      return details;
     }).finally(() => { verification.delete(server.id); });
     verification.set(server.id, task);
   }
@@ -156,7 +167,8 @@ function verifyServer(server) {
 
 async function getLiveServer(id) {
   const server = getServer(id);
-  return server.provisional || server.offline ? verifyServer(server) : server;
+  if (server.provisional || server.offline) await verifyServer(server);
+  return getServer(id);
 }
 
 function withCountry(row) {
@@ -164,16 +176,17 @@ function withCountry(row) {
 }
 
 function cachedMods(server) {
+  const saved = remembered.get(server.id);
+  if (saved?.mods.length && titleKey(saved.server) === titleKey(server)) return saved.mods;
   const reference = referenceById.get(server.id);
   if (reference?.workshopMods?.length && titleKey(reference) === titleKey(server)) return reference.workshopMods;
-  const saved = remembered.get(server.id);
-  return saved && titleKey(saved.server) === titleKey(server) ? saved.mods : undefined;
+  return server.workshopMods?.length ? server.workshopMods : undefined;
 }
 
 function getMods(server) {
   const cached = cachedMods(server);
-  if (!server.modded) return Promise.resolve(cached || []);
   if ((server.provisional || server.offline) && cached) return Promise.resolve(cached);
+  if (!server.modded) return Promise.resolve([]);
   const key = server.id + "/" + server.queryPort;
   if (!modRequests.has(key)) {
     const pending = Promise.resolve().then(() => getSteam().rules(server)).catch(error => {
@@ -207,12 +220,31 @@ function rememberServer(server, mods) {
   }).catch(() => {});
 }
 
-function selectCatalog(rows) {
-  const result = new Map(rows.map(row => [row.id, withCountry(row)]));
-  for (const { server } of remembered.values()) {
-    if (!result.has(server.id)) result.set(server.id, withCountry({
-      ...server, offline: true, players: 0, queue: 0, ping: null,
-    }));
+function offlineServer(server) {
+  return { ...server, offline: true, players: 0, queue: 0, ping: null, pingSource: undefined };
+}
+
+function selectCatalog(rows, retainMissing = false) {
+  const result = new Map(rows.map(row => {
+    const reference = referenceById.get(row.id);
+    const mods = row.modded && reference?.workshopMods?.length && titleKey(reference) === titleKey(row)
+      ? reference.workshopMods : row.workshopMods;
+    return [row.id, withCountry({ ...row, workshopMods: mods })];
+  }));
+  if (retainMissing) {
+    for (const server of catalog.values()) {
+      const current = result.get(server.id);
+      if (!current) result.set(server.id, offlineServer(server));
+      else if (current.modded && !current.workshopMods?.length && server.workshopMods?.length &&
+          titleKey(current) === titleKey(server)) current.workshopMods = server.workshopMods;
+    }
+  }
+  for (const { server, mods } of remembered.values()) {
+    const row = result.get(server.id);
+    if (!row) result.set(server.id, withCountry(offlineServer(server)));
+    else if (row.provisional && titleKey(row) === titleKey(server) && !row.workshopMods?.length && mods.length) {
+      result.set(server.id, { ...row, modded: true, modCount: mods.length, modNames: mods.slice(0, 6).map(mod => mod.name) });
+    }
   }
   catalog = result;
   return [...result.values()].map(({ workshopMods, mods, ...row }) => row);
@@ -439,7 +471,7 @@ async function launchGame(prepare, password) {
 
 async function startGame(server, modIds, password, signal) {
   if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
-  if (typeof password !== 'string' || password.length > 128 || server?.password && !password) {
+  if (typeof password !== 'string' || password.length > 128) {
     throw new Error('Введите пароль сервера.');
   }
   launchProgress('checkingLaunchMods');
@@ -903,7 +935,7 @@ app.whenReady().then(async () => {
   window.webContents.on('will-navigate', event => event.preventDefault());
   const killfeed = createKillfeed(path.join(app.getPath('userData'), 'fdzl-killfeed.json'), desktop.killfeedGame, value => {
     if (!window.isDestroyed()) window.webContents.send('killfeed-state', value);
-  }, window, () => ['ru', 'en', 'uk'][language]);
+  }, window, () => ['ru', 'en', 'uk'][language], desktop);
   handle('killfeed-state', killfeed.state);
   handle('killfeed-save', killfeed.save);
   handle('killfeed-setup', killfeed.openSetup);
@@ -956,7 +988,7 @@ app.whenReady().then(async () => {
     if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
     if (action === 'close') window.close();
   });
-  handle('installation', () => ({ directory, launchOptions, automaticPing: Boolean(automaticPing),
+  handle('installation', () => ({ version: app.getVersion().replace(/^(\d+\.\d+)\.0$/u, '$1'), directory, launchOptions, automaticPing: Boolean(automaticPing),
     admin: desktop.isAdmin() }));
   handle('relaunch-admin', async () => {
     if (desktop.isAdmin()) return { admin: true };
@@ -1116,7 +1148,7 @@ app.whenReady().then(async () => {
         const rows = catalogWithReference(latest, reference, verified, true);
         if (!rows.length) return;
         lastProgress = Date.now();
-        window.webContents.send('catalog-progress', selectCatalog(rows));
+        window.webContents.send('catalog-progress', selectCatalog(rows, true));
       };
       const referenceRequest = readReference().then(rows => {
         reference = client ? rows : rows.map(row => ({ ...row, provisional: Number.isInteger(row.queryPort) && row.queryPort > 0 && row.queryPort <= 65535 }));
@@ -1139,9 +1171,12 @@ app.whenReady().then(async () => {
           return { rows: [...catalog.values()].map(({ workshopMods, mods, ...row }) => row), partial: true,
             steamAvailable: Boolean(client) };
         }
-        const rows = selectCatalog(catalogWithReference(result.rows, reference, verified, false));
+        const rows = selectCatalog(catalogWithReference(result.rows, reference, verified, false), true);
         if (result.rows.length && rows.some(row => !row.offline)) {
-          await writeFile(catalogFile + '.tmp', JSON.stringify(rows), 'utf8')
+          await writeFile(catalogFile + '.tmp', JSON.stringify(rows.map(row => {
+            const mods = row.modded && cachedMods(catalog.get(row.id));
+            return mods ? { ...row, workshopMods: mods } : row;
+          })), 'utf8')
             .then(() => rename(catalogFile + '.tmp', catalogFile)).catch(() => {});
         }
         return { rows, partial: result.partial, steamAvailable: Boolean(client) };
@@ -1173,13 +1208,12 @@ app.whenReady().then(async () => {
     const signal = automaticPing?.signal;
     if (!signal || !canAutomaticallyPing()) return { paused: true };
     const server = getServer(id);
-    if (server.offline || server.queryPort !== queryPort) return null;
-    const direct = await pingServer(server, 3, signal);
+    if (server.queryPort !== queryPort) return null;
+    const updated = await verifyServer(server, signal);
     if (signal.aborted) return { paused: true };
-    if (direct) return { ping: direct.ping, pingSource: direct.pingSource };
-    const reply = await steam?.ping(server, false, signal).catch(() => null);
-    if (signal.aborted) return { paused: true };
-    return reply?.pingSource === 'steam' ? { ping: reply.ping, pingSource: reply.pingSource } : null;
+    const { players, slots, queue, password, ping, pingSource, time } = updated;
+    return { players, slots, queue, password, ping, pingSource, time,
+      offline: Boolean(updated.offline), provisional: Boolean(updated.provisional) };
   });
   handle('copy-address', id => {
     const server = getServer(id);
@@ -1198,10 +1232,29 @@ app.whenReady().then(async () => {
     return local;
   }
 
+  handle('workshop-pause', paused => {
+    const client = getSteam();
+    if (typeof paused !== 'boolean' || !client.suspendDownloads) throw new Error('Пауза недоступна в этой версии Steam.');
+    client.suspendDownloads(client.workshop, paused);
+    client.downloadsPaused = paused;
+    return paused;
+  });
+  handle('workshop-state', () => {
+    if (!steam) return null;
+    const items = steam.subscriptions().map(id => {
+      const flags = steam.state(steam.workshop, BigInt(id));
+      const updating = Boolean(flags & (16 | 32));
+      return { id, updating, progress: updating ? steam.modDownloadProgress(id) : null };
+    });
+    return { items, paused: Boolean(steam.downloadsPaused) };
+  });
+
   handle('library', async () => {
     let client;
     try { client = getSteam(); } catch (error) { if (!localWorkshopRoot()) throw error; }
     const states = client ? client.subscriptions().map(id => client.modState({ id })) : await localWorkshopLibrary(localWorkshopRoot());
+    const names = new Map();
+    for (const { mods } of remembered.values()) for (const mod of mods) if (mod.name) names.set(mod.id, mod.name);
     return Promise.all(states.map(async state => {
       let name;
       if (state.directory) {
@@ -1216,7 +1269,8 @@ app.whenReady().then(async () => {
         }
       }
       const { directory, ...data } = state;
-      return { ...data, name: name || 'Workshop #' + id, installed: Boolean(directory) };
+      return { ...data, name: name || names.get(state.id) || 'Workshop #' + state.id, installed: Boolean(directory),
+        progress: state.updating ? client?.modDownloadProgress(state.id) : null };
     }));
   });
 
@@ -1231,13 +1285,16 @@ app.whenReady().then(async () => {
         if (mod.directory && !mod.updating && !mod.needsUpdate) return;
         throw new Error('Steam не принял запрос на обновление мода.');
       }
-      const started = Date.now();
+      let started = Date.now();
       let stableSince = 0;
       let lastProgress;
       while (!window.isDestroyed() && Date.now() - started < 20 * 60_000) {
+        const tick = Date.now();
         await sleep(650);
+        if (steam.downloadsPaused) started += Date.now() - tick;
         if (window.isDestroyed()) break;
         const current = steam.modState({ id });
+        if (mod.subscribed && !current.subscribed) return false;
         const progress = current.updating ? steam.modDownloadProgress(id) : null;
         const progressKey = progress ? progress.downloaded + '/' + progress.total : '';
         if (lastProgress !== progressKey) {
@@ -1264,8 +1321,12 @@ app.whenReady().then(async () => {
   });
 
   handle('download', async id => {
-    const mods = await getMods(getServer(id));
-    for (const mod of mods) getSteam().queue(mod);
+    const server = await getLiveServer(id);
+    const mods = await getMods(server);
+    rememberServer(server, mods);
+    const states = await installedStates(mods);
+    for (const mod of states) if (!mod.installed) getSteam().queue(mod);
+    return mods.map(mod => mod.id);
   });
 
   handle('workshop', async (serverId, modId) => {
@@ -1278,8 +1339,9 @@ app.whenReady().then(async () => {
     return launchGame(async () => {
       launchProgress('verifyingLaunchServer');
       const server = await getLiveServer(id);
-      const mods = picked ?? (await getMods(server)).map(mod => mod.id);
-      return { server, mods };
+      const required = picked == null ? await getMods(server) : null;
+      if (required) rememberServer(server, required);
+      return { server: server.password && !password ? null : server, mods: picked ?? required.map(mod => mod.id) };
     }, password);
   });
   handle('check-game-stopped', requireGameStopped);
