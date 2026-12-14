@@ -106,14 +106,6 @@ const KillfeedLayout = (() => {
   }
 
   function alignLatestMessages(list) {
-    // Preserve the channel's hard line breaks. Only compress rows that still
-    // overflow after long names have wrapped, including the editor samples.
-    const bodies = list.querySelectorAll?.('[class*="Chat_messageText__"]') || [];
-    const scales = Array.from(bodies, body => body.clientWidth && body.scrollWidth > body.clientWidth + 1
-      ? 'scaleX(' + body.clientWidth / body.scrollWidth + ')' : '');
-    bodies.forEach((body, index) => {
-      if (body.style.transform !== scales[index]) body.style.transform = scales[index];
-    });
     list.style.removeProperty('--fdzl-tail-padding');
     let top = 0;
     const limit = list.scrollHeight - list.clientHeight;

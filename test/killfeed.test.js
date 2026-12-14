@@ -70,16 +70,19 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   const [, time, name, plainBody, first, second] = chat.renderMessage(entry).props.children;
   const text = items => items.map(item =>
     item.type === 'emoji' ? item.alt : Array.isArray(item.content) ? text(item.content) : item.content).join('');
-  const [body, footer] = first.props.children;
-  assert.equal(text(body), 'Chernarus PLUS\nPlayer A kill player Player B\n🔫 Weapon: M4-A1\nDistance: 13 m');
+  const rows = first.props.children.slice(0, -1);
+  const footer = first.props.children.at(-1);
+  assert.ok(rows.every(row => row.props.className === 'fdzl-card-line'));
+  assert.deepEqual(rows.map(row => text(row.props.children)),
+    ['Chernarus PLUS', 'Player A kill player Player B', '🔫 Weapon: M4-A1', 'Distance: 13 m']);
   assert.equal(text(footer.props.children), 'Midnight.Log • Сегодня, в 13:39');
   assert.equal(first.props.style['--fdzl-card-accent'], '#e05320');
-  assert.equal(text(second.props.children[0]), 'Second embed');
+  assert.equal(text(second.props.children[0].props.children), 'Second embed');
   assert.equal(time.props.children, '13:39');
   assert.equal(name.props.children[0].props.children, 'Integration');
   assert.deepEqual(name.props.children[1].props, { className: 'fdzl-killfeed-bot', children: 'БОТ' });
   assert.equal(plainBody, null);
-  assert.equal(body.find(item => item.type === 'emoji')?.src, 'data:image/svg+xml;base64,dGVzdA==');
+  assert.equal(rows[2].props.children.find(item => item.type === 'emoji')?.src, 'data:image/svg+xml;base64,dGVzdA==');
   assert.equal(entry.content, '');
   const lines = [{ type: 'text', content: 'Scout убил Nomad (KA-M, 7m)\nENVY убил Ranger (AK-12, 15.28m)' }];
   const plain = { id: '2', author, content: lines[0].content, content_parsed: lines };

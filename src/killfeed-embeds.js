@@ -130,13 +130,15 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
         const nameText = { ...name, key: 'author', props: { className: 'fdzl-killfeed-author', children: name.props.children } };
         const updatedName = { ...name, props: { ...name.props, children: [nameText, badge] } };
         const formattedCards = cards.map(({ rows, footer, color }, index) => {
-          const content = rows.flatMap((row, i) => i ? [{ type: 'text', content: '\n' }, ...row] : row);
+          const lines = rows.map((row, i) => ({ ...body, key: 'line-' + i, props: {
+            className: 'fdzl-card-line', children: this.contentParser(row),
+          } }));
           const footerNode = footer.length ? { ...body, key: 'footer', props: { ...body.props,
             className: 'fdzl-killfeed-footer', style: undefined, children: this.contentParser(footer) } } : null;
           return { ...body, key: 'card-' + index, props: { ...body.props,
             className: body.props.className + ' fdzl-killfeed-card',
             style: { '--fdzl-card-accent': color },
-            children: [this.contentParser(content), footerNode],
+            children: [...lines, footerNode],
           } };
         });
         const messages = this.state.messages;
@@ -163,14 +165,9 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
             this.contentParser(parsed(excerpt(last) ? (last.author?.username || '') + '  ' + excerpt(last) : thread.name)),
           ],
         } } : null;
-        const position = messages.indexOf(message);
-        const prev = messages[position - 1];
-        const interval = timestamp - new Date(prev?.timestamp);
-        const grouped = !quote && !ref && author?.id && prev?.author?.id === author.id &&
-          !prev.blocked && !prev.thread && prev.channel_id === message.channel_id && interval >= 0 && interval < 420000;
         return { ...result, props: { ...result.props,
           className: result.props.className + (avatar ? ' fdzl-killfeed-with-avatar' : '') +
-            (grouped ? ' fdzl-grouped' : '') + (quote ? ' fdzl-has-reply' : ''),
+            (quote ? ' fdzl-has-reply' : ''),
           'data-fdzl-message': message.id,
           children: [avatar, updatedTime, updatedName, hasText ? body : null, ...formattedCards, quote, summary],
         } };
