@@ -4,14 +4,14 @@ const { lstat, rename, rm, writeFile } = require('node:fs/promises');
 function crosshairSession(design, enabled) {
   return {
     native: enabled && (design.mode === 'reshade' || design.mode === 'hooks') ? design.mode : null,
-    overlay: enabled && design.mode === 'overlay' ? design : null,
+    overlay: enabled && ['overlay', 'launcher-dll'].includes(design.mode) ? design : null,
   };
 }
 
 function overlayDesign(design, enabled, session) {
-  if (!enabled || design.mode !== 'overlay' || session?.native) return null;
+  if (!enabled || !['overlay', 'launcher-dll'].includes(design.mode) || session?.native) return null;
   const current = session ? session.overlay : design;
-  return current?.mode === 'overlay' ? current : null;
+  return ['overlay', 'launcher-dll'].includes(current?.mode) ? current : null;
 }
 
 async function replaceCrosshairFile(target, content) {

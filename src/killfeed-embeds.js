@@ -99,6 +99,12 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
         }
         if (this.state.messages.length > 200) this.setState({ messages: this.state.messages.slice(-200) });
       };
+      function excerpt(item) {
+        if (!item || item.blocked) return '';
+        const value = item.content || item.embeds?.[0]?.title || item.embeds?.[0]?.description;
+        return typeof value === 'string' ? value.slice(0, 240) : '';
+      }
+
       chat.renderMessage = function (message) {
         const cards = cardsFor(message);
         const hasText = typeof message.content === 'string' && Boolean(message.content.trim());
@@ -133,10 +139,40 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
             children: [this.contentParser(content), footerNode],
           } };
         });
+        const messages = this.state.messages;
+        const ref = message.message_reference?.message_id;
+        const parent = message.referenced_message || (ref && messages.find(item => item.id === ref));
+        const snippet = excerpt(parent);
+        const quote = snippet ? { ...body, key: 'quote', props: {
+          className: 'fdzl-reply',
+          children: this.contentParser(parsed((parent.author?.username || '') + '  ' + snippet)),
+        } } : null;
+        const thread = message.thread;
+        const replies = thread?.id ? messages.filter(item => item.channel_id === thread.id && !item.blocked) : [];
+        const last = replies.at(-1) || thread?.last_message;
+        const count = Math.max(replies.length, Number(thread?.message_count) || 0);
+        const unit = { ru: { one: 'сообщение', few: 'сообщения', many: 'сообщений', other: 'сообщений' },
+          uk: { one: 'повідомлення', few: 'повідомлення', many: 'повідомлень', other: 'повідомлень' },
+          en: { one: 'message', other: 'messages' } }[language];
+        const suffix = count ? '  ' + count + ' ' + unit[new Intl.PluralRules(language).select(count)] + ' ›' : '';
+        const summary = thread && (count || thread.name) ? { ...body, key: 'thread', props: {
+          className: 'fdzl-thread',
+          children: [
+            { ...name, key: 'caption', props: { className: 'fdzl-thread-title',
+              children: ({ ru: 'Ветка', uk: 'Гілка', en: 'Thread' }[language] || 'Thread') + suffix } },
+            this.contentParser(parsed(excerpt(last) ? (last.author?.username || '') + '  ' + excerpt(last) : thread.name)),
+          ],
+        } } : null;
+        const position = messages.indexOf(message);
+        const prev = messages[position - 1];
+        const interval = timestamp - new Date(prev?.timestamp);
+        const grouped = !quote && !ref && author?.id && prev?.author?.id === author.id &&
+          !prev.blocked && !prev.thread && prev.channel_id === message.channel_id && interval >= 0 && interval < 420000;
         return { ...result, props: { ...result.props,
-          className: result.props.className + (avatar ? ' fdzl-killfeed-with-avatar' : ''),
+          className: result.props.className + (avatar ? ' fdzl-killfeed-with-avatar' : '') +
+            (grouped ? ' fdzl-grouped' : '') + (quote ? ' fdzl-has-reply' : ''),
           'data-fdzl-message': message.id,
-          children: [avatar, updatedTime, updatedName, hasText ? body : null, ...formattedCards],
+          children: [avatar, updatedTime, updatedName, hasText ? body : null, ...formattedCards, quote, summary],
         } };
       };
       chat.forceUpdate();

@@ -52,6 +52,8 @@ let gameCrosshair;
 let pendingCrosshairFiles = false;
 let pendingReshadeFix = false;
 let overlay;
+const crosshairSurface = require('./killfeed-dll')(1);
+let crosshairPaintAt = 0;
 let overlayTimer;
 let gameBarTimer;
 let gameBarUpdating = false;
@@ -697,6 +699,7 @@ function syncOverlay() {
   const center = window && !window.isDestroyed() &&
     overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair) && desktop.dayzCenter();
   if (!center) {
+    crosshairSurface.clear();
     if (overlay?.isVisible()) overlay.hide();
     return;
   }
@@ -716,6 +719,7 @@ function syncOverlay() {
     const current = overlay;
     const discard = () => {
       if (current !== overlay) return;
+      crosshairSurface.clear();
       overlay = undefined;
       overlayReady = false;
       overlayRetryAt = Date.now() + 1000;
@@ -743,7 +747,21 @@ function syncOverlay() {
   }
   if (!desktop.positionOverlay(overlay.getNativeWindowHandle(), center, raise)) return;
   if (raise) overlayRaisedAt = now;
+  const native = overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair)?.mode === 'launcher-dll';
+  if (overlay.getOpacity() !== (native ? 0 : 1)) overlay.setOpacity(native ? 0 : 1);
   if (show) overlay.showInactive();
+  if (!native) {
+    crosshairSurface.clear();
+    return;
+  }
+  if (now >= crosshairPaintAt) {
+    crosshairPaintAt = now + 100;
+    crosshairSurface.draw(overlay, { center }).catch(() => {
+      crosshairSurface.clear();
+      crosshairPaintAt = Date.now() + 3000;
+      launchProgress('killfeedDllError');
+    });
+  }
 }
 
 function redrawOverlay() {
@@ -765,6 +783,7 @@ function configureOverlay() {
     overlayTimer ??= setInterval(syncOverlay, 50);
     syncOverlay();
   } else {
+    crosshairSurface.clear();
     clearInterval(overlayTimer);
     overlayTimer = undefined;
     exclusiveNoticePid = undefined;
@@ -939,6 +958,7 @@ app.whenReady().then(async () => {
   handle('killfeed-state', killfeed.state);
   handle('killfeed-save', killfeed.save);
   handle('killfeed-setup', killfeed.openSetup);
+  handle('killfeed-channels', killfeed.listChannels);
   handle('killfeed-gamebar-open', killfeed.openGameBar);
   window.once('closed', killfeed.stop);
   await killfeed.start();
@@ -965,6 +985,7 @@ app.whenReady().then(async () => {
     clearInterval(pingAvailabilityTimer);
     pauseAutomaticPing();
     clearInterval(gameTimer);
+    crosshairSurface.clear();
     clearInterval(overlayTimer);
     clearInterval(gameBarTimer);
     gameBarTimer = undefined;

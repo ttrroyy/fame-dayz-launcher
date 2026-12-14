@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   killfeedState: () => request('killfeed-state'),
   saveKillfeed: change => request('killfeed-save', change),
   openKillfeedSetup: () => request('killfeed-setup'),
+  killfeedChannels: id => request('killfeed-channels', id),
   openKillfeedGameBar: () => request('killfeed-gamebar-open'),
   onKillfeedState: callback => ipcRenderer.on('killfeed-state', (_event, value) => callback(value)),
   profileControls: () => request('profile-controls'),

@@ -2,7 +2,7 @@ const KillfeedLayout = (() => {
   const origin = 'https://streamkit.discord.com';
   const gameBarWidth = 440;
   const defaults = { x: 2, y: 7, width: 30, baseWidth: 30, height: 24, opacity: 85, textScale: 120,
-    enabled: false, url: '', shortcut: '', streamkitDisconnected: false, mode: 'window' };
+    enabled: false, url: '', shortcut: '', streamkitDisconnected: false, streamkitLinked: false, mode: 'window' };
   const clamp = (value, min, max) => Math.min(max, Math.max(min, Math.round(value)));
   const edges = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
 
@@ -40,9 +40,14 @@ const KillfeedLayout = (() => {
     const parts = value.split('+');
     const key = parts.pop();
     const modifiers = ['Ctrl', 'Alt', 'Shift', 'Super'].filter(modifier => parts.includes(modifier));
-    if (modifiers.length !== parts.length || !/^(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9])$/u.test(key)) return '';
-    if (!modifiers.length && !key.startsWith('F')) return '';
+    if (modifiers.length !== parts.length || !/^(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]|Home|End|Insert|Delete|PageUp|PageDown|Backspace|Enter|Space|Up|Down|Left|Right|Pause)$/u.test(key)) return '';
+    if (!modifiers.length && /^[A-Z0-9]$/u.test(key)) return '';
     return [...modifiers, key].join('+');
+  }
+
+  function changeLinked(value, previous) {
+    if (value.streamkitDisconnected === true) return false;
+    return typeof value.streamkitLinked === 'boolean' ? value.streamkitLinked : Boolean(previous.streamkitLinked);
   }
 
   function normalize(value = {}, previous = defaults) {
@@ -60,9 +65,10 @@ const KillfeedLayout = (() => {
       enabled: typeof value.enabled === 'boolean' ? value.enabled : previous.enabled,
       url: typeof value.url === 'string' ? sourceUrl(value.url) : previous.url,
       shortcut: typeof value.shortcut === 'string' ? shortcut(value.shortcut) : previous.shortcut,
+      streamkitLinked: changeLinked(value, previous),
       streamkitDisconnected: typeof value.streamkitDisconnected === 'boolean'
         ? value.streamkitDisconnected : previous.streamkitDisconnected,
-      mode: ['window', 'gamebar'].includes(value.mode) ? value.mode : previous.mode,
+      mode: ['window', 'dll', 'gamebar'].includes(value.mode) ? value.mode : previous.mode,
     };
   }
 
@@ -100,6 +106,14 @@ const KillfeedLayout = (() => {
   }
 
   function alignLatestMessages(list) {
+    // Preserve the channel's hard line breaks. Only compress rows that still
+    // overflow after long names have wrapped, including the editor samples.
+    const bodies = list.querySelectorAll?.('[class*="Chat_messageText__"]') || [];
+    const scales = Array.from(bodies, body => body.clientWidth && body.scrollWidth > body.clientWidth + 1
+      ? 'scaleX(' + body.clientWidth / body.scrollWidth + ')' : '');
+    bodies.forEach((body, index) => {
+      if (body.style.transform !== scales[index]) body.style.transform = scales[index];
+    });
     list.style.removeProperty('--fdzl-tail-padding');
     let top = 0;
     const limit = list.scrollHeight - list.clientHeight;

@@ -51,14 +51,16 @@
     const channel = state?.channelName;
     const disconnected = state?.settings.streamkitDisconnected;
     const invalidLink = error === 'killfeedInvalidLink';
-    const status = (!invalidLink && error) || (disconnected && 'killfeedStreamkitDisconnected') ||
-      (state?.loadError && 'killfeedLoadError') || (channel && 'killfeedConnected') ||
+    const linked = Boolean(channel || state?.settings.streamkitLinked);
+    const status = directoryBusy ? 'streamkitPending' : (!invalidLink && error) || (disconnected && 'killfeedStreamkitDisconnected') ||
+      (state?.dllError && 'killfeedDllError') || (state?.loadError && 'killfeedLoadError') || (linked && 'killfeedConnected') ||
       (state?.settings.url && (state.settings.enabled ? 'killfeedWaiting' : 'killfeedSaved'));
-    const action = channel ? 'killfeedDisconnectStreamKit' : 'killfeedConnectDiscord';
+    const action = linked ? 'killfeedDisconnectStreamKit' : 'killfeedConnectDiscord';
     const setup = $('killfeed-streamkit');
     setup.dataset.text = action;
     setup.textContent = tr(action);
-    $('killfeed-connect-hint').hidden = Boolean(channel);
+    setup.disabled = directoryBusy;
+    picker.hidden = !linked;
     $('killfeed-status').textContent = status ? tr(status) : '';
     $('killfeed-channel-name').textContent = channel ? '#' + channel : '';
     $('killfeed-channel-name').hidden = !channel;
@@ -67,8 +69,8 @@
     const shortcutStatus = settingsError || (state?.shortcutBusy && 'killfeedShortcutBusy');
     $('killfeed-settings-status').textContent = shortcutStatus ? tr(shortcutStatus) : '';
     const binding = state?.settings.shortcut;
-    const shortcutLabel = bindingShortcut ? 'pressHotkey' : binding ? 'killfeedAssignedShortcut' : 'killfeedAssignShortcut';
-    shortcutInput.textContent = tr(shortcutLabel, binding?.replace('Super', 'Win'));
+    shortcutInput.value = bindingShortcut ? '' : (binding || '').replace('Super', 'Win');
+    shortcutInput.placeholder = bindingShortcut ? tr('pressHotkey') : '';
   }
 
   function placeFrame() {
@@ -192,8 +194,8 @@
     state = value;
     if (first) for (const input of [...coordinates, moveHandle, ...toggles, opacity, textScale, link, shortcutInput, mode]) input.disabled = false;
     mode.value = value.settings.mode;
+    $('killfeed-admin-enable').hidden = admin || mode.value === 'gamebar';
     $('killfeed-gamebar-controls').hidden = mode.value !== 'gamebar';
-    $('killfeed-gamebar-shortcut-hint').hidden = mode.value !== 'gamebar';
     if (mode.value === 'gamebar' && last?.mode !== 'gamebar') refreshKillfeedGameBar(true);
     clearShortcut.disabled = !value.settings.shortcut;
     for (const toggle of toggles) toggle.checked = value.settings.enabled;
@@ -226,7 +228,8 @@
   for (const toggle of toggles) {
     toggle.onchange = () => save({ enabled: toggle.checked }, toggle.id === 'killfeed-settings-enabled' ? 'settings' : 'editor');
   }
-  shortcutInput.onclick = () => {
+  shortcutInput.onclick = () => shortcutInput.focus();
+  shortcutInput.onfocus = () => {
     bindingShortcut = true;
     settingsError = undefined;
     statuses();
@@ -239,16 +242,17 @@
     if (!bindingShortcut || event.key === 'Tab' || event.repeat) return;
     event.preventDefault();
     if (event.key === 'Escape') {
-      bindingShortcut = false;
-      statuses();
-      return;
+      event.stopPropagation();
+      shortcutInput.blur();
+      return save({ shortcut: '' }, 'settings');
     }
     if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
-    const key = /^(?:Key[A-Z]|Digit[0-9])$/u.test(event.code) ? event.code.slice(-1) : event.key;
+    const key = /^(?:Key[A-Z]|Digit[0-9])$/u.test(event.code) ? event.code.slice(-1) :
+      ({ ArrowUp: 'Up', ArrowDown: 'Down', ArrowRight: 'Right', ArrowLeft: 'Left', ' ': 'Space' })[event.key] || event.key;
     const binding = shortcut([event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift',
       event.metaKey && 'Super', key].filter(Boolean).join('+'));
     if (binding) {
-      bindingShortcut = false;
+      shortcutInput.blur();
       save({ shortcut: binding }, 'settings');
     }
     else {
@@ -267,15 +271,96 @@
     settingsError = strings[failure.message] ? failure.message : 'killfeedGameBarOpenError';
     statuses();
   });
-  $('killfeed-streamkit').onclick = () => {
-    if (state?.channelName) return save({ streamkitDisconnected: true });
+  const picker = $('discord-picker');
+  const search = $('discord-search');
+  const servers = $('discord-servers');
+  let directoryBusy = false;
+  let filterTimer;
+  let filterRevision = 0;
+  let groups = [];
+
+  async function connect() {
+    if (directoryBusy) return;
+    directoryBusy = true;
     error = undefined;
     statuses();
-    return api.openKillfeedSetup().catch(() => {
-      error = 'killfeedLoadError';
-      statuses();
-    });
+    try {
+      const guilds = await api.openKillfeedSetup();
+      if (state.settings.streamkitDisconnected) return;
+      groups = guilds.map(guild => {
+        const section = document.createElement('details');
+        const summary = document.createElement('summary');
+        if (/^(?:a_)?[0-9a-f]{32}$/u.test(guild.icon) && /^\d{17,20}$/u.test(guild.id)) {
+          const image = document.createElement('img');
+          image.alt = '';
+          image.src = 'https://cdn.discordapp.com/icons/' + guild.id + '/' + guild.icon + '.webp?size=32';
+          summary.append(image);
+        }
+        summary.append(guild.name);
+        section.append(summary);
+        let loading;
+        async function populate() {
+          const result = await api.killfeedChannels(guild.id);
+          const items = result.map(channel => {
+            const item = button('# ' + channel.name, channel.name, () => {
+              link.value = 'https://discord.com/channels/' + guild.id + '/' + channel.id;
+              editingLink = true;
+              picker.open = false;
+              commitLink(true);
+            }, 'discord-channel');
+            section.append(item);
+            return item;
+          });
+          return items;
+        }
+        function load() {
+          return loading ??= populate().catch(() => {
+            loading = undefined;
+            error = 'killfeedLoadError';
+            statuses();
+            return [];
+          });
+        }
+        section.ontoggle = () => { if (section.open) load(); };
+        return { section, load, guild };
+      });
+      servers.replaceChildren(...groups.map(group => group.section));
+      picker.open = true;
+    } catch { error = 'killfeedLoadError'; }
+    finally { directoryBusy = false; statuses(); }
+  }
+
+  search.oninput = () => {
+    const revision = ++filterRevision;
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(async () => {
+      const query = search.value.trim().toLowerCase().replace(/^#/u, '');
+      for (const { section, guild, load } of groups) {
+        if (revision !== filterRevision || !picker.open) return;
+        const match = guild.name.toLowerCase().includes(query);
+        const items = query && !match ? await load() : [...section.querySelectorAll('button')];
+        if (revision !== filterRevision) return;
+        for (const item of items) item.hidden = !match && !item.textContent.toLowerCase().includes(query);
+        section.hidden = !match && !items.some(item => !item.hidden);
+        section.open = Boolean(query && !match && !section.hidden);
+      }
+    }, 350);
   };
+  picker.ontoggle = () => {
+    if (picker.open && !groups.length) connect();
+    else if (picker.open) search.oninput();
+  };
+  $('killfeed-streamkit').onclick = async () => {
+    if (!state?.settings.streamkitLinked && !state?.channelName) return connect();
+    if (await save({ streamkitDisconnected: true })) {
+      filterRevision++;
+      picker.open = false;
+      search.value = '';
+      groups = [];
+      servers.replaceChildren();
+    }
+  };
+
   async function commitLink(finalize = false) {
     clearTimeout(linkTimer);
     const revision = ++linkRevision;

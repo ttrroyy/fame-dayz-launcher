@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: https://cdn.discordapp.com/avatars/; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: https://cdn.discordapp.com/avatars/ https://cdn.discordapp.com/icons/; object-src 'none'; base-uri 'none'">
   <title>FDZL</title>
   <link rel="icon" href="fdzl.png">
   <link rel="stylesheet" href="style.css">
@@ -139,18 +139,17 @@
           <label class="option-check"><input id="crosshair-show-in-game" type="checkbox" disabled><span data-text="crosshairShowInGame"></span></label>
           <label><span data-text="crosshairMode"></span><select id="crosshair-mode" aria-describedby="crosshair-mode-lock" disabled>
             <option value="overlay" data-text="crosshairModeOverlay"></option>
+            <option value="launcher-dll" data-text="killfeedDll"></option>
             <option value="gamebar" data-text="crosshairModeGameBar"></option>
             <option value="reshade" data-text="crosshairModeReshade" disabled></option>
             <option value="hooks" data-text="crosshairModeHooks"></option>
           </select></label>
           <p id="crosshair-mode-lock" class="muted" data-text="crosshairModeLocked" hidden></p>
-          <p class="muted" data-text="crosshairLiveMode"></p>
           <label><span data-text="crosshairPreset"></span><select id="crosshair-preset">
             <option value="" data-text="crosshairCustom"></option>
             <option value="classic" data-text="crosshairClassic"></option>
             <option value="dot" data-text="crosshairDot"></option>
             <option value="circle" data-text="crosshairCircle"></option>
-            <option value="dayz" data-text="crosshairDayz"></option>
             <option value="chevron-big" data-text="crosshairChevronBig"></option>
             <option value="chevron-medium" data-text="crosshairChevronMedium"></option>
             <option value="chevron-small" data-text="crosshairChevronSmall"></option>
@@ -158,10 +157,7 @@
             <option value="tiny-cross" data-text="crosshairTiny"></option>
             <option value="tiny-cross-1" data-text="crosshairTinyThin"></option>
           </select></label>
-          <p id="crosshair-windowed-tip" class="muted" data-text="crosshairWindowedTip" hidden></p>
           <div id="overlay-admin" class="crosshair-group" hidden>
-            <p class="muted"><strong data-text="overlayAdminTitle"></strong></p>
-            <p class="muted" data-text="overlayAdminTip"></p>
             <p id="overlay-admin-status" class="muted" role="status"></p>
             <button type="button" id="overlay-admin-enable" data-text="overlayAdminEnable" hidden></button>
           </div>
@@ -221,7 +217,6 @@
           <label class="crosshair-range" data-crosshair-outline><span data-text="crosshairOutlineWidth"></span><input data-crosshair="outlineWidth" type="range" min=".25" max="4" step="0.25"><span data-crosshair-value="outlineWidth" aria-hidden="true"></span></label>
           <label data-crosshair-outline><span data-text="crosshairOutlineColor"></span><input data-crosshair="outlineColor" type="color"></label>
           </fieldset>
-          <button type="button" id="save-crosshair" class="primary" data-text="save" disabled></button>
           <p id="crosshair-status" role="status"></p>
         </div>
       </div>
@@ -229,10 +224,18 @@
     <section id="killfeed-page" hidden>
       <div class="killfeed-controls">
         <h1 data-text="killfeedTab"></h1>
+        <button type="button" id="killfeed-streamkit" data-text="killfeedConnectDiscord"></button>
+        <p id="killfeed-status" class="muted" role="status"></p>
+        <details id="discord-picker" hidden>
+          <summary data-text="channelPicker"></summary>
+          <input type="search" id="discord-search" data-placeholder="channelSearch">
+          <div id="discord-servers"></div>
+        </details>
         <label class="option-check"><input id="killfeed-enabled" type="checkbox" disabled><span data-text="killfeedEnabled"></span></label>
-        <label class="killfeed-mode"><span data-text="killfeedRenderMode"></span>
+        <label class="killfeed-mode"><span data-text="crosshairMode"></span>
           <select id="killfeed-mode" disabled>
             <option value="window" data-text="crosshairModeOverlay"></option>
+            <option value="dll" data-text="killfeedDll"></option>
             <option value="gamebar" data-text="crosshairModeGameBar"></option>
           </select>
         </label>
@@ -248,23 +251,22 @@
           <p id="killfeed-gamebar-install-notice" class="muted" role="status" hidden></p>
           <p class="muted" data-text="killfeedGameBarHint"></p>
         </div>
-        <div class="killfeed-actions">
-          <button id="killfeed-shortcut" type="button" disabled data-text="killfeedAssignShortcut"></button>
-          <button type="button" id="killfeed-clear-shortcut" disabled data-text="killfeedClearShortcut"></button>
+        <div class="threads-row binding-row">
+          <label for="killfeed-shortcut" data-text="scrollKey"></label>
+          <div class="binding-field">
+            <input id="killfeed-shortcut" class="hotkey-input" type="text" readonly disabled>
+            <button type="button" class="clear-field" id="killfeed-clear-shortcut" data-title="killfeedClearShortcut" disabled></button>
+          </div>
         </div>
-        <p class="muted" id="killfeed-gamebar-shortcut-hint" data-text="killfeedGameBarShortcutHint" hidden></p>
         <p id="killfeed-settings-status" role="status"></p>
         <form id="killfeed-source" novalidate>
           <label for="killfeed-link" data-text="killfeedLink"></label>
           <div class="killfeed-link-field">
             <input id="killfeed-link" type="url" placeholder="https://discord.com/channels/…" maxlength="2048" autocomplete="off" spellcheck="false" disabled>
-            <button type="button" id="killfeed-clear-link" data-title="killfeedClear" hidden>×</button>
+            <button type="button" id="killfeed-clear-link" class="clear-field" data-title="killfeedClear" hidden></button>
           </div>
           <p id="killfeed-channel-name" class="muted" hidden></p>
           <p id="killfeed-link-status" class="muted" role="status" hidden></p>
-          <button type="button" id="killfeed-streamkit" data-text="killfeedConnectDiscord"></button>
-          <p id="killfeed-status" class="muted" role="status"></p>
-          <p id="killfeed-connect-hint" class="muted" data-text="killfeedConnectHint"></p>
         </form>
         <label class="killfeed-opacity">
           <span data-text="killfeedBackground"></span>
@@ -334,6 +336,9 @@
   <dialog id="pixel-editor" aria-labelledby="pixel-editor-title">
     <div class="dialog-head"><h2 id="pixel-editor-title" data-text="pixelEditor"></h2><button type="button" data-close="pixel-editor" data-text="cancel"></button></div>
     <div class="pixel-tools" role="group" aria-labelledby="pixel-editor-title">
+      <button type="button" class="pixel-layer-icon" data-pixel-tool="move" data-title="pixelMove">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg>
+      </button>
       <button type="button" class="pixel-layer-icon" data-pixel-tool="brush" data-title="pixelBrush">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 9 5.5-6a1.4 1.4 0 0 1 2 2L8 11m-2-2c-2 0-2.5 1.4-2.5 2.5 0 1-.6 1.6-1 2H5a2.8 2.8 0 0 0 3-2.5Z"/></svg>
       </button>
@@ -469,9 +474,13 @@
           <label><input id="crosshair-enabled" type="checkbox"><span data-text="crosshairEnabled"></span></label>
           <label class="killfeed-setting"><input id="killfeed-settings-enabled" type="checkbox" disabled><span data-text="killfeedEnableSetting"></span></label>
         </div>
-        <label class="threads-row"><span data-text="reshadeHotkey"></span>
-          <input id="reshade-hotkey" class="hotkey-input" type="text" readonly data-placeholder="pressHotkey">
-        </label>
+        <div class="threads-row binding-row">
+          <label for="reshade-hotkey" data-text="reshadeHotkey"></label>
+          <div class="binding-field">
+            <input id="reshade-hotkey" class="hotkey-input" type="text" readonly>
+            <button type="button" class="clear-field" id="reshade-clear" data-title="killfeedClearShortcut" disabled></button>
+          </div>
+        </div>
         <p id="profile-controls-status" aria-live="polite"></p>
         <div class="video-settings">
           <label class="option-check"><input id="video-enabled" type="checkbox"><span data-text="overrideVideo"></span></label>

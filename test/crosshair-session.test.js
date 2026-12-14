@@ -9,6 +9,16 @@ const { fromStored, legacyGeometry, normalize, presets, svg } = require('../src/
 
 const design = mode => ({ mode, size: 4 });
 
+test('launcher DLL shares the overlay artwork and requires no in-game renderer', () => {
+  const design = normalize({ ...presets['workshop-cross'], mode: 'launcher-dll' });
+  const session = crosshairSession(design, true);
+  assert.equal(design.mode, 'launcher-dll');
+  assert.equal(session.native, null);
+  assert.deepEqual(overlayDesign(design, true, session), design);
+  assert.equal(svg(design), svg({ ...design, mode: 'overlay' }));
+  assert.equal(overlayDesign(design, false, session), null);
+});
+
 test('the DayZ preset uses a wider horizontal gap in the overlay and ReShade', () => {
   const previous = { ...presets.dayz, horizontalSize: 3.25, horizontalGap: 1.75, mode: 'reshade' };
   const migrated = fromStored(previous);

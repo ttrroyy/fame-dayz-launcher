@@ -39,6 +39,8 @@ const outlinePage = 'data:text/html;charset=utf-8,' + encodeURIComponent(
 
 function createKillfeed(file, foregroundGame, notify, parent, language = () => 'ru', desktop = {}) {
   const gameBarFeed = createKillfeedGameBar();
+  const nativeFeed = require('./killfeed-dll')();
+  let dllError = false;
   let settings = normalize();
   let work = Promise.resolve();
   let overlay;
@@ -55,11 +57,13 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   let widgetSession;
   let stopped = false;
 
-  const state = () => ({ settings, loadError, channelName, channelAvatar, gameDisplay, shortcutBusy: Boolean(unavailable) });
+  const state = () => ({ settings, loadError, dllError, channelName, channelAvatar, gameDisplay, shortcutBusy: Boolean(unavailable) });
   const publish = () => notify(state());
 
   function closeOverlay() {
     const current = overlay;
+    nativeFeed.clear();
+    dllError = false;
     gameBarFeed.clear().catch(() => {});
     if (current?.interaction) stopReading(current, !current.window.isDestroyed() && current.window.isFocused());
     overlay = undefined;
@@ -80,6 +84,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     controls(window, 'globalThis.fdzlKillfeedControls?.close()').catch(() => {});
     if (returnFocus && !interaction.game.focus?.()) window.blur();
     window.setFocusable(false);
+    if (settings.mode === 'dll') window.setOpacity(0);
   }
 
   function displayFor(game) {
@@ -129,11 +134,16 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       return;
     }
     const current = overlay;
-    if (!current?.ready || !current.window.isVisible()) return;
+    if (!current?.ready || (settings.mode !== 'dll' && !current.window.isVisible())) return;
     if (current.interaction) return stopReading(current, true);
     const game = foregroundGame();
     if (!game) return;
     const interaction = current.interaction = { game, display: displayFor(game) };
+    if (settings.mode === 'dll') {
+      nativeFeed.clear();
+      current.window.setOpacity(1);
+      current.window.showInactive();
+    }
     current.window.setFocusable(true);
     current.window.setIgnoreMouseEvents(false);
     current.window.focus();
@@ -223,29 +233,57 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     contents.on('will-redirect', event => event.preventDefault());
   }
 
-  async function openSetup() {
+  let connecting;
+  let guilds = [];
+  const channels = new Map();
+  const directoryScript = require('./killfeed-directory').toString();
+  function openSetup() {
+    if (connecting) return connecting;
+    if (setup && guilds.length) return Promise.resolve(guilds);
+    connecting = connectDirectory().finally(() => { connecting = undefined; });
+    return connecting;
+  }
+
+  async function connectDirectory() {
     if (settings.streamkitDisconnected) await enqueue(() => save({ streamkitDisconnected: false }));
-    if (stopped) return;
-    if (setup) {
-      if (setup.isMinimized()) setup.restore();
-      if (setup.isVisible()) setup.focus();
-      return;
-    }
+    if (stopped) return [];
     const current = setup = new BrowserWindow({
-      parent, width: 1060, height: 760, show: false, title: 'Discord StreamKit',
-      backgroundColor: '#131315', autoHideMenuBar: true,
-      webPreferences: { session: overlaySession(), sandbox: true, contextIsolation: true, nodeIntegration: false },
+      show: false, skipTaskbar: true,
+      webPreferences: { session: overlaySession(), sandbox: true, contextIsolation: true,
+        backgroundThrottling: false, nodeIntegration: false },
     });
-    current.once('closed', () => { if (setup === current) setup = undefined; });
+    current.once('closed', () => {
+      if (setup !== current) return;
+      setup = undefined;
+      guilds = [];
+      channels.clear();
+    });
     lockNavigation(current.webContents);
     try {
       await current.loadURL(setupUrl);
-      if (setup === current) current.show();
+      const result = await current.webContents.executeJavaScript('(' + directoryScript + ')()');
+      if (current !== setup || stopped) return [];
+      guilds = result;
+      if (!settings.streamkitLinked) await enqueue(() => save({ streamkitLinked: true }));
+      return guilds;
     } catch (error) {
-      if (setup !== current) return;
-      current.destroy();
+      if (setup === current) current.destroy();
       throw error;
     }
+  }
+
+  async function listChannels(id) {
+    if (!setup || !/^\d{17,20}$/u.test(id) || !guilds.some(item => item.id === id)) return [];
+    if (!channels.has(id)) {
+      const current = setup;
+      const task = current.webContents.executeJavaScript('(' + directoryScript + ')(' + JSON.stringify(id) + ')')
+        .catch(error => {
+          if (current === setup) channels.delete(id);
+          throw error;
+        });
+      channels.set(id, task);
+    }
+    return channels.get(id);
   }
 
   async function openGameBar() {
@@ -256,7 +294,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   }
 
   function style(current) {
-    const stretch = settings.mode === 'window' ? settings.width / settings.baseWidth : 1;
+    const stretch = settings.mode !== 'gamebar' ? settings.width / settings.baseWidth : 1;
     const css = widgetCss + '\n:root { --fdzl-opacity: ' + settings.opacity / 100 +
       '; --fdzl-text-scale: ' + settings.textScale / 100 + '; --fdzl-width-stretch: ' + stretch + '; }';
     current.paint = current.paint.then(async () => {
@@ -330,6 +368,10 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       current.window.webContents.executeJavaScript(channelStatusScript).then(result => {
         if (overlay !== current) return;
         const name = typeof result?.name === 'string' ? result.name : '';
+        if (name && !settings.streamkitLinked && !current.remembering) {
+          current.remembering = true;
+          enqueue(() => settings.streamkitDisconnected ? null : save({ streamkitLinked: true })).catch(() => {});
+        }
         if (name) current.disconnectedAt = 0;
         else if (channelName) current.disconnectedAt = Date.now();
         if (current.disconnectedAt && Date.now() - current.disconnectedAt > 15000) return current.fail();
@@ -345,14 +387,37 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       return;
     }
     if (!game) {
+      nativeFeed.clear();
       if (current.window.isVisible()) current.window.hide();
       return;
     }
     if (Object.keys(frame).some(key => overlay.frame[key] !== frame[key])) {
+      nativeFeed.clear();
       overlay.window.setBounds(frame);
       overlay.frame = frame;
     }
     if (!current.ready) return;
+    if (settings.mode === 'dll' && !current.interaction) {
+      if (!current.window.isVisible()) {
+        current.window.setOpacity(0);
+        current.window.showInactive();
+        return;
+      }
+      if (Date.now() < (current.retryDll || 0)) return;
+      nativeFeed.draw(current.window, frame).then(() => {
+        if (overlay === current && dllError) {
+          dllError = false;
+          publish();
+        }
+      }).catch(() => {
+        if (overlay !== current || current.interaction) return;
+        nativeFeed.clear();
+        current.retryDll = Date.now() + 3000;
+        dllError = true;
+        publish();
+      });
+      return;
+    }
     if (!current.window.isVisible()) {
       current.window.showInactive();
       current.nextRaise = 0;
@@ -391,7 +456,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     const next = normalize(change, settings);
     const changedSource = settings.url !== next.url;
     const changedMode = settings.mode !== next.mode;
-    const changedStretch = next.mode === 'window' && settings.width / settings.baseWidth !== next.width / next.baseWidth;
+    const changedStretch = next.mode !== 'gamebar' && settings.width / settings.baseWidth !== next.width / next.baseWidth;
     const changedAppearance = changedStretch || settings.opacity !== next.opacity || settings.textScale !== next.textScale;
     try {
       await replaceCrosshairFile(file, JSON.stringify(next));
@@ -434,6 +499,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     state,
     save: change => enqueue(() => save(change)),
     openSetup,
+    listChannels,
     openGameBar,
     stop() {
       stopped = true;

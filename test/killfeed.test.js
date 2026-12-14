@@ -4,6 +4,16 @@ const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut
   alignLatestMessages } = require('../src/killfeed-layout');
 const showKillfeedEmbeds = require('../src/killfeed-embeds');
 
+test('the launcher DLL keeps the same layout through edits and mode changes', () => {
+  const display = { x: -1920, y: 0, width: 1920, height: 1080 };
+  const layout = normalize({ width: 37, height: 31, opacity: 48, textScale: 140 });
+  const dll = normalize({ mode: 'dll' }, layout);
+  assert.equal(dll.mode, 'dll');
+  assert.deepEqual(bounds(dll, display), bounds(layout, display));
+  assert.equal(normalize({ opacity: 25 }, dll).mode, 'dll');
+  assert.deepEqual(normalize({ mode: 'window' }, dll), layout);
+});
+
 test('overlay drag, resize and appearance edits use the same normalized settings as the editor', () => {
   const layout = normalize({ x: 65, y: 30, width: 30, height: 24 });
   const display = { width: 1920, height: 1080 };
@@ -74,6 +84,12 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   const lines = [{ type: 'text', content: 'Scout убил Nomad (KA-M, 7m)\nENVY убил Ranger (AK-12, 15.28m)' }];
   const plain = { id: '2', author, content: lines[0].content, content_parsed: lines };
   assert.equal(chat.renderMessage(plain).props.children[3].props.children, lines);
+  const reply = chat.renderMessage({ ...plain, referenced_message: { content: 'Original', author } });
+  assert.equal(text(reply.props.children.at(-2).props.children), 'Integration  Original');
+  const parent = chat.renderMessage({ ...entry, thread: { message_count: 2, name: 'Discussion' } });
+  assert.match(parent.props.children.at(-1).props.children[0].props.children, /2 сообщения/u);
+  const hidden = chat.renderMessage({ ...plain, referenced_message: { content: 'Private', blocked: true } });
+  assert.equal(hidden.props.children.at(-2), null);
   assert.equal(chat.renderMessage({ ...entry, blocked: true }), '');
 });
 
@@ -99,6 +115,8 @@ test('geometry stays on the game monitor and zero background opacity is preserve
 
 test('killfeed allows a function key or modifiers with one key', () => {
   assert.equal(shortcut('F8'), 'F8');
+  assert.equal(shortcut('Home'), 'Home');
+  assert.equal(shortcut('Escape'), '');
   assert.equal(shortcut('Shift+Ctrl+F8'), 'Ctrl+Shift+F8');
   assert.equal(shortcut('Ctrl+Alt+9'), 'Ctrl+Alt+9');
   assert.equal(shortcut('A'), '');

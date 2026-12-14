@@ -167,8 +167,9 @@
   };
 
   function syncToolWidth() {
-    $('pixel-size').hidden = tool === 'fill';
-    if (tool === 'fill') return;
+    canvas.style.cursor = tool === 'move' ? 'move' : 'crosshair';
+    $('pixel-size').hidden = tool === 'fill' || tool === 'move';
+    if ($('pixel-size').hidden) return;
     const title = $('pixel-size-label');
     title.dataset.text = widthLabels[tool];
     title.textContent = tr(title.dataset.text);
@@ -250,6 +251,35 @@
     const pixels = layers[selected].image.data;
     const ink = tool === 'eraser' ? [0, 0, 0, 0] : rgba($('pixel-color').value.slice(1) + 'ff');
     remember();
+    if (tool === 'move') {
+      const images = layers.map(layer => layer.image.data.slice());
+      const points = [];
+      for (const image of images) {
+        for (let i = 3; i < image.length; i += 4) {
+          if (image[i]) points.push((i - 3) / 4);
+        }
+      }
+      if (!points.length) return;
+      const xs = points.map(i => i % size);
+      const ys = points.map(i => Math.floor(i / size));
+      const minX = -Math.min(...xs), maxX = size - 1 - Math.max(...xs);
+      const minY = -Math.min(...ys), maxY = size - 1 - Math.max(...ys);
+      stroke = { pointer: event.pointerId, move: ([x, y]) => {
+        const dx = Math.min(maxX, Math.max(minX, x - origin[0]));
+        const dy = Math.min(maxY, Math.max(minY, y - origin[1]));
+        layers.forEach((layer, index) => {
+          const image = images[index];
+          const target = layer.image.data;
+          target.fill(0);
+          for (let i = 0; i < image.length; i += 4) {
+            if (image[i + 3]) target.set(image.subarray(i, i + 4), i + 4 * (dy * size + dx));
+          }
+        });
+        paint();
+      } };
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     if (tool === 'fill') {
       fill(pixels, origin, ink);
       paint();
@@ -272,6 +302,7 @@
   canvas.onpointermove = event => {
     if (stroke?.pointer !== event.pointerId) return;
     const next = coordinate(event);
+    if (stroke.move) return stroke.move(next);
     if (stroke.before) stroke.pixels.set(stroke.before);
     line(stroke.before ? stroke.origin : stroke.last, next, stroke.draw);
     stroke.last = next;

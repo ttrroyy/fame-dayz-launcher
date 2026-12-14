@@ -10,7 +10,7 @@ const checkedSummaries = new Set();
 const visibleRefreshMs = 120_000;
 const checkedPings = new Map();
 const pingResults = new Map();
-let pingBusy = false;
+const pingInFlight = new Set();
 let automaticPingAllowed;
 let automaticPingReadyAt = 0;
 let pingPaintPending = false;
@@ -509,10 +509,20 @@ function renderModDownload(row, mod) {
   const progress = workshopProgress.get(mod.id) || mod.progress;
   const percent = progress?.total ? Math.floor(100 * progress.downloaded / progress.total) : 0;
   const state = row.querySelector('.mod-state');
-  state.textContent = modBusy(mod) ? (workshopPaused ? 'Ⅱ ' : '') + percent + '% · ' +
-    (progress ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod)) : modState(mod);
-  state.title = state.textContent;
-  row.style.setProperty('--mod-progress', percent + '%');
+  if (modBusy(mod)) {
+    if (!state.firstElementChild) {
+      const meter = document.createElement('progress');
+      meter.max = 100;
+      meter.setAttribute('aria-label', tr('downloading'));
+      const box = document.createElement('div');
+      box.className = 'mod-transfer';
+      box.append(meter, document.createElement('span'));
+      state.replaceChildren(box);
+    }
+    state.querySelector('progress').value = percent;
+    state.querySelector('span').textContent = percent + '%';
+    state.title = progress ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod);
+  } else state.title = state.textContent = modState(mod);
   // Dim only brand-new downloads; updates of installed mods stay at full brightness.
   row.classList.toggle('mod-new', modBusy(mod) && !mod.wasInstalled && !mod.installed);
 }
@@ -608,9 +618,15 @@ function libraryRow(mod) {
   reload.disabled = mod.updating || libraryState.has(mod.id);
   folder.disabled = !mod.installed;
   if (modBusy(mod)) {
-    const stop = button('■', tr('workshopStop'), () => confirmUnsubscribe(mod));
-    stop.disabled = libraryState.get(mod.id) === 'unsubscribe';
-    actions.append(stop);
+    const pause = button(workshopPaused ? '▶' : 'Ⅱ', tr(workshopPaused ? 'workshopResume' : 'workshopPause'),
+      () => $('mods-pause').click());
+    actions.append(pause);
+    if (!queuedJoin?.cancelled && queuedJoin?.modIds?.has(mod.id)) {
+      actions.append(button('■', tr('cancelWaiting'), () => {
+        if (queuedJoin) queuedJoin.cancelled = true;
+        updateLibrary();
+      }));
+    }
   } else actions.append(reload, folder, remove);
   return row;
 }
@@ -688,36 +704,42 @@ function paintMeasuredPings() {
   });
 }
 
-async function updateVisiblePings() {
-  if (document.hidden || refreshing || !automaticPingAllowed || Date.now() < automaticPingReadyAt || pingBusy || queuedRows || !serverTab() || scrolling) return;
+function updateVisiblePings() {
+  if (document.hidden || queuedRows || !serverTab() || scrolling || Date.now() < tabReadyAt) return;
+  // Even with background queries paused during play, refresh the focused list.
+  const background = automaticPingAllowed && !refreshing && Date.now() >= automaticPingReadyAt;
+  if (!background && (!document.hasFocus() || joining || stoppingGame)) return;
   const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
-  const limit = Math.ceil($('server-scroll').clientHeight / rowHeight);
-  const eligible = row => Number.isInteger(row.queryPort) &&
-    row.queryPort > 0 && (checkedPings.get(pingKey(row)) || 0) <= Date.now();
-  const capacity = Math.min(16, options.threads || 8);
+  const limit = Math.ceil($('server-scroll').clientHeight / rowHeight) + 1;
   const inView = visibleRows.slice(offset, offset + limit);
   if (selected && $('server-dialog').open) inView.unshift(selected);
-  const targets = new Map();
-  for (const row of [...inView, ...pendingPingRows]) {
-    if (targets.size >= capacity) break;
-    if (eligible(row)) targets.set(pingKey(row), row);
-  }
-  if (!targets.size) return;
+  const capacity = Math.min(background ? 16 : 4, options.threads || 8);
   const cycle = catalogCycle;
-  pingBusy = true;
-  for (const key of targets.keys()) checkedPings.set(key, Date.now() + visibleRefreshMs);
-  try {
-    await Promise.all([...targets.values()].map(async row => {
-      const measured = await api.serverPing(row.id, row.queryPort).catch(() => null);
-      if (measured?.paused) {
-        checkedPings.delete(pingKey(row));
-      } else if (measured && automaticPingAllowed && cycle === catalogCycle) {
-        pingResults.set(pingKey(row), { ping: null, pingSource: undefined, ...measured, pingCheckedAt: Date.now() });
+  for (const list of [inView, background ? pendingPingRows : []]) {
+    for (const row of list) {
+      if (pingInFlight.size >= capacity) return;
+      const key = pingKey(row);
+      if (!Number.isInteger(row.queryPort) || row.queryPort <= 0 ||
+          pingInFlight.has(key) || checkedPings.get(key) > Date.now()) continue;
+      pingInFlight.add(key);
+      const request = background ? api.serverPing(row.id, row.queryPort) : api.refreshServer(row.id);
+      request.then(result => {
+        if (cycle !== catalogCycle) return;
+        if (!result || result.paused) {
+          checkedPings.set(key, Date.now() + (result?.paused ? 1000 : 15000));
+          return;
+        }
+        const pingCheckedAt = Date.now();
+        checkedPings.set(key, pingCheckedAt + visibleRefreshMs);
+        pingResults.set(key, { ...result, offline: Boolean(result.offline), provisional: Boolean(result.provisional), pingCheckedAt });
         paintMeasuredPings();
-      }
-    }));
-  } finally {
-    pingBusy = false;
+      }).catch(() => {
+        if (cycle === catalogCycle) checkedPings.set(key, Date.now() + 15000);
+      }).finally(() => {
+        pingInFlight.delete(key);
+        if (serverTab()) setTimeout(updateVisiblePings, 120);
+      });
+    }
   }
 }
 
@@ -1030,7 +1052,7 @@ function confirmAction(title, copy, action) {
 }
 
 function confirmUnsubscribe(mod) {
-  confirmAction(tr(modBusy(mod) ? 'workshopStop' : 'unsubscribe'), tr('unsubscribeConfirm', mod.name), () => libraryAction('unsubscribe', mod));
+  confirmAction(tr('unsubscribe'), tr('unsubscribeConfirm', mod.name), () => libraryAction('unsubscribe', mod));
 }
 
 function settingsValues() {
@@ -1119,13 +1141,13 @@ async function openSettings() {
   $('crosshair-enabled').checked = Boolean(options.crosshairEnabled);
   $('repair-battleye').checked = Boolean(options.repairBattleye);
   currentReshadeHotkey = editedReshadeHotkey = undefined;
-  $('reshade-hotkey').disabled = true;
+  $('reshade-clear').disabled = $('reshade-hotkey').disabled = true;
   $('reshade-hotkey').value = '';
   api.reshadeHotkey().then(key => {
     if (request !== profileRequest || !dialog.open) return;
     currentReshadeHotkey = key;
     $('reshade-hotkey').value = hotkeyName(key) ?? (key ? 'VK ' + key : '—');
-    $('reshade-hotkey').disabled = false;
+    $('reshade-clear').disabled = $('reshade-hotkey').disabled = false;
   }).catch(error => {
     if (request === profileRequest && dialog.open) label('settings-status', readable(error));
   });
@@ -1209,12 +1231,13 @@ const crosshairPresetOrder = [
   'dot-2x2', 'dot-4x4', 'dot',
   'tiny-thin-circle', 'tiny-thick-circle', 'circle', 'circle-dot', 'circle-cross', '2-sectors-dot',
   'tiny-cross-1', 'tiny-cross', 'classic', 'cross-dot-small', 'cross-dot',
-  'cross-diag-dot', 'cross-x-dot', 'dayz', 'workshop-cross',
+  'cross-diag-dot', 'cross-x-dot', 'workshop-cross',
   'chevron-small', 'chevron-medium', 'chevron-big',
   't-shape-dot', 't-shape-chevron', 'arrow-dot', 'square-cross-dot',
 ];
 const presetOptions = new Map(Array.from(crosshairPreset.options, option => [option.value, option]));
 for (const name of new Set([...crosshairPresetOrder, ...Object.keys(FDZLCrosshair.presets)])) {
+  if (name === 'dayz') continue;
   const preset = FDZLCrosshair.presets[name];
   let option = presetOptions.get(name);
   if (!option) {
@@ -1235,6 +1258,7 @@ for (const name of new Set([...crosshairPresetOrder, ...Object.keys(FDZLCrosshai
   crosshairPreset.append(option);
 }
 let savedCrosshair;
+let crosshairSaveTimer;
 let savingCrosshair = false;
 let checkingCrosshairMode = false;
 let crosshairModeLocked = true;
@@ -1267,12 +1291,15 @@ function showCrosshairDesign(value) {
   }
   crosshairMode.value = crosshairDesign.mode;
   updateCrosshairModeOptions();
-  crosshairPreset.value = Object.keys(FDZLCrosshair.presets).find(key =>
+  const matched = Object.keys(FDZLCrosshair.presets).find(key =>
     JSON.stringify(FDZLCrosshair.normalize({ ...FDZLCrosshair.presets[key], mode: crosshairDesign.mode })) ===
       JSON.stringify(crosshairDesign)) || '';
+  crosshairPreset.value = matched === 'dayz' ? 'workshop-cross' : matched;
   paintCrosshair();
-  $('save-crosshair').disabled = savingCrosshair || savingSettings || !savedCrosshair ||
-    JSON.stringify(crosshairDesign) === JSON.stringify(savedCrosshair);
+  clearTimeout(crosshairSaveTimer);
+  if (savedCrosshair && !savingCrosshair && !savingSettings && JSON.stringify(crosshairDesign) !== JSON.stringify(savedCrosshair)) {
+    crosshairSaveTimer = setTimeout(persistCrosshair, 150);
+  }
 }
 
 function updateCrosshairModeOptions() {
@@ -1281,19 +1308,19 @@ function updateCrosshairModeOptions() {
     const mode = option.value;
     option.disabled = crosshairModeLocked ? mode !== selectedMode : mode === 'reshade' && !options.reshadeFix;
   }
-  show('crosshair-windowed-tip', crosshairDesign.mode === 'overlay');
-  show('overlay-admin', crosshairDesign.mode === 'overlay');
+  const external = ['overlay', 'launcher-dll'].includes(crosshairDesign.mode);
+  show('overlay-admin', !admin && external);
   show('hooks-warning', crosshairDesign.mode === 'hooks');
-  if (crosshairDesign.mode === 'overlay') updateOverlayAdmin();
+  updateOverlayAdmin();
   show('gamebar-setup', crosshairDesign.mode === 'gamebar');
   if (crosshairDesign.mode !== 'gamebar') $('gamebar-setup').open = false;
 }
 
 function updateOverlayAdmin() {
-  label('overlay-admin-status', tr(admin ? 'overlayAdminActive' : 'overlayAdminInactive'));
+  label('overlay-admin-status', '');
   show('overlay-admin-enable', !admin);
-  label('killfeed-admin-status', tr(admin ? 'overlayAdminActive' : 'overlayAdminInactive'));
-  show('killfeed-admin-enable', !admin);
+  label('killfeed-admin-status', '');
+  show('killfeed-admin-enable', !admin && $('killfeed-mode').value !== 'gamebar');
 }
 
 $('killfeed-admin-enable').onclick = $('overlay-admin-enable').onclick = async () => {
@@ -1433,11 +1460,10 @@ showCrosshairInGame.onchange = async () => {
     settingsChanged();
   }
 };
-$('save-crosshair').onclick = async () => {
-  if ($('save-crosshair').disabled) return;
+async function persistCrosshair() {
+  if (savingSettings || savingCrosshair || !savedCrosshair) return;
   const submitted = crosshairDesign;
   savingCrosshair = true;
-  $('save-crosshair').disabled = true;
   settingsChanged();
   setStatus('crosshair-status', '');
   try {
@@ -1446,13 +1472,14 @@ $('save-crosshair').onclick = async () => {
     if (result.notice) setStatus('crosshair-status', tr(result.notice));
     if (crosshairDesign === submitted) crosshairDesign = savedCrosshair;
   } catch (error) {
+    if (crosshairDesign === submitted) crosshairDesign = savedCrosshair;
     setStatus('crosshair-status', readable(error));
   } finally {
     savingCrosshair = false;
     syncCrosshairMode();
     settingsChanged();
   }
-};
+}
 showCrosshairDesign(crosshairDesign);
 api.crosshair().then(design => {
   savedCrosshair = FDZLCrosshair.normalize(design);
@@ -1521,7 +1548,10 @@ for (const control of document.querySelectorAll('[data-tab]')) control.onclick =
   tabWorkTimer = setTimeout(() => {
     tabReadyAt = 0;
     if (tab === 'mods') loadLibrary();
-    else if (serverTab()) scheduleVisibleDetails();
+    else if (serverTab()) {
+      paintMeasuredPings();
+      scheduleVisibleDetails();
+    }
   }, 240);
   for (const peer of document.querySelectorAll('[data-tab]')) peer.setAttribute('aria-pressed', String(peer === control));
   show('server-page', serverTab());
@@ -1634,6 +1664,14 @@ function hotkeyName(key) {
 }
 
 const hotkeyField = $('reshade-hotkey');
+function resetReshadeHotkey() {
+  if (savingSettings || hotkeyField.disabled) return;
+  editedReshadeHotkey = currentReshadeHotkey === 36 ? undefined : 36;
+  hotkeyField.blur();
+  hotkeyField.value = 'Home';
+  settingsChanged();
+}
+$('reshade-clear').onclick = resetReshadeHotkey;
 hotkeyField.onfocus = () => { hotkeyField.value = ''; };
 hotkeyField.onblur = () => {
   const key = editedReshadeHotkey ?? currentReshadeHotkey;
@@ -1643,7 +1681,7 @@ hotkeyField.onkeydown = event => {
   if (event.key === 'Tab') return;
   event.preventDefault();
   event.stopPropagation();
-  if (event.key === 'Escape') return hotkeyField.blur();
+  if (event.key === 'Escape') return resetReshadeHotkey();
   if (savingSettings || event.repeat || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
       !hotkeyName(event.keyCode)) return;
   editedReshadeHotkey = event.keyCode;
@@ -1820,6 +1858,7 @@ async function runLaunch({ id, address, password, picked, favorite = false, inst
       queuedJoin = job;
       log('requestingWorkshop');
       job.modIds = new Set(await api.download(id));
+      if (tab === 'mods') updateLibrary();
       let deadline = Date.now() + 20 * 60_000;
       while (!job.cancelled) {
         const missing = (await api.mods(id)).filter(mod => !mod.installed).length;
@@ -1870,6 +1909,7 @@ async function runLaunch({ id, address, password, picked, favorite = false, inst
     }
   } finally {
     queuedJoin = null;
+    if (tab === 'mods') updateLibrary();
     joining = false;
     activeLaunch = undefined;
     showPickedCount();
@@ -1927,7 +1967,6 @@ $('settings-form').onsubmit = async event => {
   if (savingSettings || savingCrosshair || savingCrosshairVisibility) return;
   savingSettings = true;
   showCrosshairInGame.disabled = true;
-  $('save-crosshair').disabled = true;
   settingsChanged();
   const request = profileRequest;
   label('settings-status', '');

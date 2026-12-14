@@ -370,7 +370,26 @@ dialog form { display: grid; gap: 12px; }
 .profile-glyph img { position: absolute; left: 50%; top: calc(50% - 1px); width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .threads-row input { width: 58px; text-align: center; appearance: textfield; }
-.threads-row .hotkey-input { width: 130px; cursor: pointer; }
+.binding-row { gap: 6px; }
+.binding-field { position: relative; width: 130px; flex: 0 1 130px; min-width: 90px; }
+.binding-field .hotkey-input { width: 100%; padding-inline: 8px 26px; cursor: pointer; }
+.binding-field .clear-field, #killfeed-clear-link.clear-field {
+  position: absolute; inset: 0 2px 0 auto; width: 24px; min-height: 0; height: auto;
+  border: none; padding: 0; display: grid; place-items: center; background: transparent;
+}
+.clear-field::before, .clear-field::after {
+  content: ""; grid-area: 1/1; height: 2px; width: 11px; border-radius: 2px; background: currentColor; transform: rotate(45deg);
+}
+.clear-field::after { transform: rotate(-45deg); }
+.clear-field:hover { color: #fff; }
+.binding-field .clear-field:disabled, .binding-field .clear-field[hidden], #killfeed-clear-link[hidden] { display: none; }
+#overlay-admin-status:empty, #killfeed-admin-status:empty, #killfeed-settings-status:empty, #killfeed-status:empty { display: none; }
+.mod-transfer { display: flex; gap: 8px; align-items: center; }
+.mod-transfer progress { flex: 1; width: 0; height: 7px; accent-color: #9dc8f6; }
+.mod-transfer span { font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
+.mod-transfer progress::-webkit-progress-bar { background: #414148; border-radius: 4px; }
+.mod-transfer progress::-webkit-progress-value { background: #9dc8f6; border-radius: 4px; }
+.mod-transfer progress { appearance: none; }
 .threads-row input::-webkit-inner-spin-button,
 .threads-row input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 #profile-controls-status:empty { display: none; }
