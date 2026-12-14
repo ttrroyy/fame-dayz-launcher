@@ -100,7 +100,7 @@
   min-width: 0;
   word-break: normal !important;
 }
-[class*="Chat_emoji__"] { width: 1.1em !important; height: 1.1em !important; object-fit: contain; vertical-align: -.16em; }
+[class*="Chat_emoji__"] { width: 1.25em !important; height: 1.25em !important; object-fit: contain; vertical-align: -.22em !important; }
 .fdzl-card-line { display: block; min-width: 0; }
 .fdzl-killfeed-card :is(strong,b,span) { white-space: pre-line !important; overflow-wrap: anywhere !important; }
 .fdzl-killfeed-author { min-width: 0; overflow-wrap: anywhere; }

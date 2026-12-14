@@ -6,10 +6,50 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
   const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
   const botLabel = { ru: 'БОТ', uk: 'БОТ', en: 'BOT' }[language] || 'BOT';
 
+  const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  function symbols(value) {
+    if (!/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(value)) return [{ type: 'text', content: value }];
+    const parts = [];
+    let text = '';
+    for (const { segment } of segments.segment(value)) {
+      const key = segment.includes('\u200d') ? segment : segment.replace(/\ufe0f/gu, '');
+      if (segment === '⚔') text += '⚔\ufe0e';
+      else if (Object.hasOwn(icons, key)) {
+        if (text) parts.push({ type: 'text', content: text });
+        text = '';
+        parts.push({ type: 'emoji', alt: segment, src: icons[key] });
+      } else text += segment;
+    }
+    if (text) parts.push({ type: 'text', content: text });
+    return parts;
+  }
+
+  function formatText(nodes) {
+    let changed = false;
+    const updated = nodes.flatMap(node => {
+      if (node?.type === 'text' && typeof node.content === 'string') {
+        const parts = symbols(node.content.replace(/:([\w+-]+):/gu, (token, alias) =>
+          Object.hasOwn(aliases, alias) ? aliases[alias] : token));
+        if (parts.length === 1 && parts[0].content === node.content) return node;
+        changed = true;
+        return parts;
+      }
+      if (Array.isArray(node?.content)) {
+        const content = formatText(node.content);
+        if (content !== node.content) {
+          changed = true;
+          return { ...node, content };
+        }
+      }
+      return node;
+    });
+    return changed ? updated : nodes;
+  }
+
   function parsed(value) {
     if (typeof value !== 'string') return [];
-    return value.slice(0, 4000).split(/(\*\*[^\n]+?\*\*|__[^\n]+?__|<a?:[\w-]+:\d{17,20}>|:[\w+-]+:|[👤💀🔫📏])/gu)
-      .filter(Boolean).map(part => {
+    return value.slice(0, 4000).split(/(\*\*[^\n]+?\*\*|__[^\n]+?__|<a?:[\w-]+:\d{17,20}>|:[\w+-]+:)/gu)
+      .filter(Boolean).flatMap(part => {
         const bold = /^(\*\*|__)(.+)\1$/u.exec(part);
         if (bold) return { type: 'strong', content: parsed(bold[2]) };
         const custom = /^<(a?):([\w-]+):(\d{17,20})>$/u.exec(part);
@@ -19,7 +59,7 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
         }
         const shortcode = /^:([\w+-]+):$/u.exec(part);
         const emoji = shortcode && Object.hasOwn(aliases, shortcode[1]) ? aliases[shortcode[1]] : part;
-        return Object.hasOwn(icons, emoji) ? { type: 'emoji', alt: emoji, src: icons[emoji] } : { type: 'text', content: emoji };
+        return symbols(emoji);
       });
   }
 
@@ -108,7 +148,9 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
       chat.renderMessage = function (message) {
         const cards = cardsFor(message);
         const hasText = typeof message.content === 'string' && Boolean(message.content.trim());
-        const entry = cards.length && !hasText ? { ...message, content: ' ', content_parsed: [] } : message;
+        const entry = cards.length && !hasText ? { ...message, content: ' ', content_parsed: [] }
+          : hasText && Array.isArray(message.content_parsed)
+            ? { ...message, content_parsed: formatText(message.content_parsed) } : message;
         const result = render.call(this, entry);
         if (!Array.isArray(result?.props?.children) || message.blocked) return result;
         const [time, name, body] = result.props.children;

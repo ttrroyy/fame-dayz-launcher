@@ -1,5 +1,5 @@
 const { BrowserWindow, globalShortcut, screen, session, shell } = require('electron');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { replaceCrosshairFile } = require('./crosshair-session');
@@ -13,10 +13,11 @@ const createKillfeedGameBar = require('./killfeed-gamebar');
 const widgetCss = 'html,body,#root { height:100%; width:100%; margin:0; background:transparent!important; overflow:hidden; }\n' +
   readFileSync(path.join(__dirname, 'killfeed-widget.css'), 'utf8');
 const aliasesScript = readFileSync(path.join(__dirname, 'data', 'emoji-shortcodes.js'), 'utf8');
-const icons = Object.fromEntries([...('👤💀🔫📏')].map(emoji => {
-  const code = emoji.codePointAt(0).toString(16);
-  const image = readFileSync(path.join(__dirname, '..', 'node_modules', '@twemoji', 'svg', code + '.svg'));
-  return [emoji, 'data:image/svg+xml;base64,' + image.toString('base64')];
+const emojiDir = path.join(__dirname, '..', 'node_modules', '@twemoji', 'svg');
+const emojiBase = 'fdzl-emoji://local/';
+const icons = Object.fromEntries(readdirSync(emojiDir).filter(file => /^[a-f0-9-]+\.svg$/u.test(file)).map(file => {
+  const symbol = String.fromCodePoint(...file.slice(0, -4).split('-').map(hex => parseInt(hex, 16)));
+  return [symbol, emojiBase + file];
 }));
 const formattingScript = language => '(() => {\n' + aliasesScript + '\n(' + showKillfeedEmbeds.toString() +
   ')(document, emojiShortcodes, ' + JSON.stringify(icons) + ', ' + JSON.stringify(language) + ', ' +
@@ -214,8 +215,20 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     isolated.setPermissionRequestHandler((contents, permission, callback, details) => {
       callback(allowedPermission(contents, permission, details.requestingUrl));
     });
+    isolated.protocol.handle('fdzl-emoji', async request => {
+      const file = request.url.slice(emojiBase.length);
+      if (!request.url.startsWith(emojiBase) || !/^[a-f0-9-]{1,128}\.svg$/u.test(file)) return new Response(null, { status: 404 });
+      try {
+        return new Response(await readFile(path.join(emojiDir, file)), {
+          headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=86400' },
+        });
+      } catch {
+        return new Response(null, { status: 404 });
+      }
+    });
     isolated.webRequest.onBeforeRequest((request, done) => {
       const url = new URL(request.url);
+      if (request.url.startsWith(emojiBase)) return done({ cancel: request.resourceType !== 'image' });
       const discord = url.origin === origin || url.origin === 'https://cdn.discordapp.com' ||
         url.origin === 'https://media.discordapp.net' || url.origin === 'https://cdn.discordapp.net';
       const rpc = url.protocol === 'ws:' && url.hostname === '127.0.0.1' &&

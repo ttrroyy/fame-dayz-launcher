@@ -51,7 +51,8 @@ test('the widget preserves plain killfeed wording and renders each embed with it
     forceUpdate() { this.updated = true; },
   };
   list.__reactFiber$fixture = { return: { stateNode: chat } };
-  showKillfeedEmbeds({ querySelector: () => list }, { gun: '🔫' }, { '🔫': 'data:image/svg+xml;base64,dGVzdA==' },
+  showKillfeedEmbeds({ querySelector: () => list }, { gun: '🔫', rocket: '🚀' },
+    { '🚀': 'rocket', '🇺🇦': 'flag', '👩‍💻': 'coder', '👍🏽': 'thumb', '❤': 'heart', '🔫': 'data:image/svg+xml;base64,dGVzdA==' },
     'ru', alignLatestMessages);
   assert.equal(chat.updated, true);
 
@@ -87,6 +88,16 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   const lines = [{ type: 'text', content: 'Scout убил Nomad (KA-M, 7m)\nENVY убил Ranger (AK-12, 15.28m)' }];
   const plain = { id: '2', author, content: lines[0].content, content_parsed: lines };
   assert.equal(chat.renderMessage(plain).props.children[3].props.children, lines);
+  const rich = { ...entry, embeds: [{ title: '⚔ Test ⚔', description: '**👩‍💻👍🏽🇺🇦❤️:rocket:** <a:wave:123456789012345678>' }] };
+  const emojiRows = chat.renderMessage(rich).props.children[4].props.children;
+  assert.equal(text(emojiRows[0].props.children), '⚔\ufe0e Test ⚔\ufe0e');
+  const emojiLine = emojiRows[1].props.children;
+  assert.deepEqual(emojiLine[0].content.map(item => item.src), ['coder', 'thumb', 'flag', 'heart', 'rocket']);
+  assert.match(emojiLine.at(-1).src, /123456789012345678\.webp\?size=32&animated=true$/u);
+  const inline = [{ type: 'strong', content: [{ type: 'text', content: '👩‍💻:rocket:' }] }];
+  const formatted = chat.renderMessage({ ...plain, content_parsed: inline }).props.children[3];
+  assert.deepEqual(formatted.props.children[0].content.map(item => item.src), ['coder', 'rocket']);
+  assert.equal(inline[0].content[0].content, '👩‍💻:rocket:');
   const reply = chat.renderMessage({ ...plain, referenced_message: { content: 'Original', author } });
   assert.equal(text(reply.props.children.at(-2).props.children), 'Integration  Original');
   const parent = chat.renderMessage({ ...entry, thread: { message_count: 2, name: 'Discussion' } });
