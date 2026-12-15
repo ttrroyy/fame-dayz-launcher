@@ -648,8 +648,7 @@ function libraryRow(mod) {
   const row = document.createElement('tr');
   row.dataset.id = mod.id;
   row.classList.add('click-row');
-  const openWorkshop = () => libraryAction('workshop', mod);
-  row.onclick = event => { if (!event.target.closest('button, input, a, .checkbox-cell')) openWorkshop(); };
+  row.onclick = event => { if (!event.target.closest('button, input, a, .checkbox-cell')) toggleModInfo(mod, row); };
   const pick = checkbox(pickedMods.has(mod.id), !mod.installed, tr('chooseMod') + ' · ' + mod.name, checked => {
     if (checked) pickedMods.add(mod.id);
     else pickedMods.delete(mod.id);
@@ -660,7 +659,7 @@ function libraryRow(mod) {
   const hitbox = document.createElement('label');
   hitbox.append(pick);
   cell(row, '', 'checkbox-cell').append(hitbox);
-  const name = button(mod.name, tr('openWorkshop') + ' · ' + mod.name, openWorkshop, 'row-name cell-ellipsis');
+  const name = button(mod.name, mod.name, () => toggleModInfo(mod, row), 'row-name cell-ellipsis');
   name.dataset.key = 'name';
   row.insertCell().append(name);
   cell(row, '', 'mod-state');
@@ -689,6 +688,80 @@ function libraryRow(mod) {
   } else actions.append(link, reload, folder, remove);
   return row;
 }
+
+let modInfoEl;
+let modInfoFor;
+
+function closeModInfo() {
+  if (!modInfoEl) return;
+  modInfoEl.remove();
+  modInfoEl = undefined;
+  modInfoFor = undefined;
+}
+
+function modStatusKey(mod) {
+  if (mod.updating || libraryState.get(mod.id) === 'download') return 'modInfoStatusUpdating';
+  if (mod.needsUpdate) return 'modInfoStatusOutdated';
+  if (mod.installed) return 'modInfoStatusReady';
+  return 'modInfoStatusMissing';
+}
+
+function positionModInfo(row) {
+  if (!modInfoEl || !row.isConnected) return;
+  const rect = row.getBoundingClientRect();
+  const height = modInfoEl.offsetHeight;
+  const below = rect.bottom + 3;
+  const top = below + height > window.innerHeight - 8 && rect.top - height - 3 > 8 ? rect.top - height - 3 : below;
+  modInfoEl.style.top = Math.round(top) + 'px';
+  modInfoEl.style.left = Math.round(rect.left) + 'px';
+  modInfoEl.style.minWidth = Math.round(rect.width) + 'px';
+}
+
+function toggleModInfo(mod, row) {
+  if (modInfoFor === mod.id) return closeModInfo();
+  closeModInfo();
+  modInfoFor = mod.id;
+  const panel = modInfoEl = document.createElement('div');
+  panel.className = 'mod-info-popover';
+  const lines = [
+    [tr('modInfoSourceLabel'), tr('modInfoSource')],
+    [tr('modInfoAuthor'), tr('modInfoAuthorLoading'), 'author'],
+    [tr('modInfoUpdated'), mod.updated ? dateFormat.format(mod.updated) : '—'],
+    [tr('modInfoSize'), fileSize(mod.bytes)],
+    [tr('modInfoStatusLabel'), tr(modStatusKey(mod))],
+    [tr('modInfoNetwork'), tr(mod.subscribed ? 'modInfoSubscribed' : 'modInfoUnsubscribed')],
+  ];
+  for (const [label, value, field] of lines) {
+    const line = document.createElement('div');
+    line.className = 'mod-info-line';
+    const caption = document.createElement('span');
+    caption.className = 'mod-info-label';
+    caption.textContent = label;
+    const text = document.createElement('span');
+    text.className = 'mod-info-value';
+    text.textContent = value;
+    if (field) text.dataset.field = field;
+    line.append(caption, text);
+    panel.append(line);
+  }
+  document.body.append(panel);
+  positionModInfo(row);
+  const fillAuthor = author => {
+    if (modInfoFor !== mod.id || !modInfoEl) return;
+    const value = modInfoEl.querySelector('[data-field="author"]');
+    if (value) value.textContent = author;
+    positionModInfo(row);
+  };
+  api.modInfo(mod.id)
+    .then(info => fillAuthor(info?.author || tr('modInfoAuthorUnknown')))
+    .catch(() => fillAuthor(tr('modInfoAuthorUnknown')));
+}
+
+document.addEventListener('click', event => {
+  if (modInfoEl && !modInfoEl.contains(event.target) && !event.target.closest('.click-row')) closeModInfo();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeModInfo(); });
+window.addEventListener('resize', closeModInfo);
 
 const tableWindows = new Map();
 function paint(view, force) {
@@ -1599,6 +1672,7 @@ document.addEventListener('keydown', event => {
 for (const control of document.querySelectorAll('[data-lang]')) control.onclick = () => setLanguage(control.dataset.lang);
 for (const control of document.querySelectorAll('[data-tab]')) control.onclick = () => {
   if (tab === control.dataset.tab) return;
+  closeModInfo();
   saveFilters();
   tab = control.dataset.tab;
   tabReadyAt = Date.now() + 240;
@@ -2044,6 +2118,7 @@ $('settings-form').onsubmit = async event => {
 };
 let frame = 0;
 for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('scroll', () => {
+  closeModInfo();
   scrolling = true;
   clearTimeout(scrollIdle);
   scrollIdle = setTimeout(() => {

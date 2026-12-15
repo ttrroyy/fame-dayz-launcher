@@ -1285,6 +1285,31 @@ app.whenReady().then(async () => {
       throw new Error('Steam не принял запрос на отписку.');
     }
   });
+  const modInfoCache = new Map();
+  handle('mod-info', async id => {
+    const key = String(id);
+    if (!/^\d+$/u.test(key)) throw new Error('Недопустимый мод.');
+    if (modInfoCache.has(key)) return modInfoCache.get(key);
+    const result = { author: '' };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch('https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/', {
+        method: 'POST', signal: controller.signal,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'itemcount=1&publishedfileids%5B0%5D=' + encodeURIComponent(key),
+      });
+      const creator = (await response.json())?.response?.publishedfiledetails?.[0]?.creator;
+      if (/^\d{17}$/u.test(String(creator))) {
+        const profile = await fetch('https://steamcommunity.com/profiles/' + creator + '/?xml=1', { signal: controller.signal });
+        const name = (await profile.text()).match(/<steamID>(?:<!\[CDATA\[)?([^<\]]+)/u)?.[1];
+        if (name) result.author = name.trim().slice(0, 80);
+      }
+    } catch { /* offline or blocked: leave author empty, allow a later retry */ }
+    finally { clearTimeout(timer); }
+    if (result.author) modInfoCache.set(key, result);
+    return result;
+  });
   handle('workshop-all', (action, picked) => {
     const client = getSteam();
     if (action !== 'download' && action !== 'unsubscribe') throw new Error('Недопустимый запрос.');
