@@ -49,18 +49,16 @@
 
   function statuses() {
     const channel = state?.channelName;
-    const disconnected = state?.settings.streamkitDisconnected;
     const invalidLink = error === 'killfeedInvalidLink';
     const linked = Boolean(channel || state?.settings.streamkitLinked);
-    const status = (!invalidLink && error) || (disconnected && 'killfeedStreamkitDisconnected') ||
-      (state?.loadError && 'killfeedLoadError') || (linked && 'killfeedConnected') ||
-      (state?.settings.url && (state.settings.enabled ? 'killfeedWaiting' : 'killfeedSaved'));
+    const status = (!invalidLink && error) || (state?.loadError && 'killfeedLoadError');
     const action = linked ? 'killfeedDisconnectStreamKit' : 'killfeedConnectDiscord';
     const setup = $('killfeed-streamkit');
     setup.dataset.text = action;
     setup.textContent = tr(action);
     setup.disabled = directoryBusy;
     picker.hidden = !linked;
+    if (!picker.hidden && !groups.length && !directoryBusy && !autoConnect) { autoConnect = true; connect(); }
     $('killfeed-status').textContent = status ? tr(status) : '';
     $('killfeed-channel-name').textContent = channel ? '#' + channel : '';
     $('killfeed-channel-name').hidden = !channel;
@@ -278,6 +276,7 @@
   let filterTimer;
   let filterRevision = 0;
   let groups = [];
+  let autoConnect = false;
 
   async function connect() {
     if (directoryBusy) return;
@@ -314,7 +313,6 @@
             const item = button('', channel.name, () => {
               link.value = 'https://discord.com/channels/' + guild.id + '/' + channel.id;
               editingLink = true;
-              picker.open = false;
               commitLink(true);
             }, 'discord-channel');
             const name = document.createElement('span');
@@ -338,7 +336,6 @@
         return { section, load, guild };
       });
       servers.replaceChildren(...groups.map(group => group.section));
-      picker.open = true;
     } catch { error = 'killfeedLoadError'; }
     finally { directoryBusy = false; statuses(); }
   }
@@ -349,7 +346,7 @@
     filterTimer = setTimeout(async () => {
       const query = search.value.trim().toLowerCase().replace(/^#/u, '');
       for (const { section, guild, load } of groups) {
-        if (revision !== filterRevision || !picker.open) return;
+        if (revision !== filterRevision || picker.hidden) return;
         const match = guild.name.toLowerCase().includes(query);
         const items = query && !match ? await load() : [...section.querySelectorAll('button')];
         if (revision !== filterRevision) return;
@@ -359,15 +356,11 @@
       }
     }, 350);
   };
-  picker.ontoggle = () => {
-    if (picker.open && !groups.length) connect();
-    else if (picker.open) search.oninput();
-  };
   $('killfeed-streamkit').onclick = async () => {
     if (!state?.settings.streamkitLinked && !state?.channelName) return connect();
     if (await save({ streamkitDisconnected: true })) {
       filterRevision++;
-      picker.open = false;
+      autoConnect = false;
       search.value = '';
       groups = [];
       servers.replaceChildren();

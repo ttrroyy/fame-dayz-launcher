@@ -220,11 +220,11 @@
         <h1 data-text="killfeedTab"></h1>
         <button type="button" id="killfeed-streamkit" data-text="killfeedConnectDiscord"></button>
         <p id="killfeed-status" class="muted" role="status"></p>
-        <details id="discord-picker" hidden>
-          <summary data-text="channelPicker"></summary>
+        <div id="discord-picker" hidden>
+          <p class="discord-picker-title" data-text="channelPicker"></p>
           <input type="search" id="discord-search" data-placeholder="channelSearch">
           <div id="discord-servers"></div>
-        </details>
+        </div>
         <label class="option-check"><input id="killfeed-enabled" type="checkbox" disabled><span data-text="killfeedEnabled"></span></label>
         <label class="killfeed-mode"><span data-text="crosshairMode"></span>
           <select id="killfeed-mode" disabled>
