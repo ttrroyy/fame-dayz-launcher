@@ -22,7 +22,13 @@
 #killfeed-channel-name { overflow-wrap: anywhere; }
 #discord-picker summary { cursor: pointer; padding: 5px 0; overflow-wrap: anywhere; }
 #discord-picker img { width: 22px; height: 22px; object-fit: cover; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
-#discord-servers { max-height: 225px; overflow: auto; }
+#discord-servers { max-height: 225px; overflow: auto; scrollbar-color: #65656f var(--rail); }
+#discord-servers > details[open]::details-content {
+  max-height: 165px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: #777780 var(--rail);
+}
 #discord-servers button { width: 100%; background: transparent; text-align: left; border: 0; padding: 3px 4px 3px 18px; white-space: normal; overflow-wrap: anywhere; }
 #discord-servers button:hover { background: #343439; }
 .killfeed-link-field { position: relative; }
