@@ -53,8 +53,9 @@ test('the widget preserves plain killfeed wording and renders each embed with it
     forceUpdate() { this.updated = true; },
   };
   list.__reactFiber$fixture = { return: { stateNode: chat } };
-  showKillfeedEmbeds({ querySelector: () => list }, { gun: '🔫', rocket: '🚀' },
-    { '🚀': 'rocket', '🇺🇦': 'flag', '👩‍💻': 'coder', '👍🏽': 'thumb', '❤': 'heart', '🔫': 'data:image/svg+xml;base64,dGVzdA==' },
+  const defaultView = {};
+  showKillfeedEmbeds({ querySelector: () => list, defaultView }, { gun: '🔫', rocket: '🚀' },
+    { '🌍': null, '🚀': 'rocket', '🇺🇦': 'flag', '👩‍💻': 'coder', '👍🏽': 'thumb', '❤': 'heart', '🔫': 'data:image/svg+xml;base64,dGVzdA==' },
     'ru', alignLatestMessages);
   assert.equal(chat.updated, true);
 
@@ -90,6 +91,14 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   const lines = [{ type: 'text', content: 'Scout убил Nomad (KA-M, 7m)\nENVY убил Ranger (AK-12, 15.28m)' }];
   const plain = { id: '2', author, content: lines[0].content, content_parsed: lines };
   assert.equal(chat.renderMessage(plain).props.children[3].props.children, lines);
+  const delayed = { ...entry, embeds: [{ description: '🌍\n**Survivor**' }] };
+  const display = () => chat.renderMessage(delayed).props.children[4].props.children;
+  assert.equal(text(display()[0].props.children), '🌍');
+  assert.equal(text(display()[1].props.children), 'Survivor');
+  assert.deepEqual(defaultView.fdzlIcons.needed(), ['🌍']);
+  defaultView.fdzlIcons.applyBatch([['🌍', 'earth']]);
+  assert.equal(display()[0].props.children[0].src, 'earth');
+  assert.deepEqual(defaultView.fdzlIcons.needed(), []);
   const rich = { ...entry, embeds: [{ title: '⚔ Test ⚔', description: '**👩‍💻👍🏽🇺🇦❤️:rocket:** <a:wave:123456789012345678>' }] };
   const emojiRows = chat.renderMessage(rich).props.children[4].props.children;
   assert.equal(text(emojiRows[0].props.children), '⚔\ufe0e Test ⚔\ufe0e');
@@ -129,13 +138,15 @@ test('geometry stays on the game monitor and zero background opacity is preserve
   assert.equal(normalize({ enabled: true }, layout).opacity, 0);
 });
 
-test('killfeed allows a function key or modifiers with one key', () => {
+test('killfeed accepts standalone keys and combinations', () => {
   assert.equal(shortcut('F8'), 'F8');
   assert.equal(shortcut('Home'), 'Home');
   assert.equal(shortcut('Escape'), '');
   assert.equal(shortcut('Shift+Ctrl+F8'), 'Ctrl+Shift+F8');
   assert.equal(shortcut('Ctrl+Alt+9'), 'Ctrl+Alt+9');
-  assert.equal(shortcut('A'), '');
+  for (const key of ['A', '1', 'Tab', 'num0', 'CapsLock', 'Ctrl+;', 'Shift+numadd', 'Space', 'Backspace']) {
+    assert.equal(shortcut(key), key);
+  }
   assert.equal(shortcut('Ctrl+Ctrl+F8'), '');
   assert.equal(shortcut('Ctrl+A+B'), '');
 });

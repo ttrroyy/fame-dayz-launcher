@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: https://cdn.discordapp.com/avatars/ https://cdn.discordapp.com/icons/; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: https://cdn.discordapp.com/avatars/ https://cdn.discordapp.com/icons/ https://images.steamusercontent.com/ugc/ https://steamuserimages-a.akamaihd.net/ugc/; object-src 'none'; base-uri 'none'">
   <title>FDZL</title>
   <link rel="icon" href="fdzl.png">
   <link rel="stylesheet" href="style.css">
@@ -220,12 +220,11 @@
         <h1 data-text="killfeedTab"></h1>
         <button type="button" id="killfeed-streamkit" data-text="killfeedConnectDiscord"></button>
         <p id="killfeed-status" class="muted" role="status"></p>
-        <div id="discord-picker" hidden>
-          <p class="discord-picker-title" data-text="channelPicker"></p>
-          <input type="search" id="discord-search" data-placeholder="channelSearch">
-          <div id="discord-servers"></div>
-        </div>
         <label class="option-check"><input id="killfeed-enabled" type="checkbox" disabled><span data-text="killfeedEnabled"></span></label>
+        <details id="discord-picker" hidden open>
+          <summary class="discord-picker-title" data-text="channelPicker"></summary>
+          <div id="discord-servers"></div>
+        </details>
         <label class="killfeed-mode"><span data-text="crosshairMode"></span>
           <select id="killfeed-mode" disabled>
             <option value="window" data-text="crosshairModeOverlay"></option>
@@ -285,7 +284,7 @@
                   <img class="fdzl-killfeed-avatar" src="discord-default-avatar.png" width="24" height="24" alt="" referrerpolicy="no-referrer">
                   <span class="Chat_username__preview"><span class="fdzl-killfeed-author">Chernarus PLUS | 3pp #1</span><span class="fdzl-killfeed-bot" data-text="killfeedPreviewBot"></span></span>
                   <time class="Chat_timestamp__preview" datetime="13:39">13:39</time>
-                  <span class="Chat_messageText__preview fdzl-killfeed-card"><b>⚔︎ Chernarus PLUS | 3pp No1 ⚔︎</b><br><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f464.svg" alt="👤"> <b>Survivor_Survivor</b> kill player <img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f480.svg" alt="💀"> <b>Survivor</b><br><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f52b.svg" alt="🔫"> | <b>Weapon:</b> M4-A1<br><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f4cf.svg" alt="📏"> | <b>Distance:</b> 13 m<span class="fdzl-killfeed-footer">Midnight.log • <span data-text="killfeedPreviewTime"></span></span></span>
+                  <span class="Chat_messageText__preview fdzl-killfeed-card"><span class="fdzl-card-line"><b>⚔︎ Chernarus PLUS | 3pp No1 ⚔︎</b></span><span class="fdzl-card-line"><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f464.svg" alt="👤"> <b>Survivor</b> kill player <img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f480.svg" alt="💀"> <b>Survivor</b></span><span class="fdzl-card-line"><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f52b.svg" alt="🔫"> | <b>Weapon:</b> M4-A1</span><span class="fdzl-card-line"><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f4cf.svg" alt="📏"> | <b>Distance:</b> 13 m</span><span class="fdzl-killfeed-footer">Midnight.log • <span data-text="killfeedPreviewTime"></span></span></span>
                 </li>
               </ul>
             </div>

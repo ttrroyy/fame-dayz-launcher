@@ -237,7 +237,7 @@
     statuses();
   };
   shortcutInput.onkeydown = event => {
-    if (!bindingShortcut || event.key === 'Tab' || event.repeat) return;
+    if (!bindingShortcut || event.repeat) return;
     event.preventDefault();
     if (event.key === 'Escape') {
       event.stopPropagation();
@@ -246,7 +246,13 @@
     }
     if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
     const key = /^(?:Key[A-Z]|Digit[0-9])$/u.test(event.code) ? event.code.slice(-1) :
-      ({ ArrowUp: 'Up', ArrowDown: 'Down', ArrowRight: 'Right', ArrowLeft: 'Left', ' ': 'Space' })[event.key] || event.key;
+      /^Numpad[0-9]$/u.test(event.code) ? 'num' + event.code.slice(-1) :
+      ({ ArrowUp: 'Up', ArrowDown: 'Down', ArrowRight: 'Right', ArrowLeft: 'Left', Space: 'Space',
+        Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Backquote: '\x60',
+        BracketLeft: '[', BracketRight: ']', Quote: "'", Semicolon: ';', NumpadAdd: 'numadd',
+        NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec',
+        AudioVolumeMute: 'VolumeMute', AudioVolumeUp: 'VolumeUp', AudioVolumeDown: 'VolumeDown',
+        MediaTrackNext: 'MediaNextTrack', MediaTrackPrevious: 'MediaPreviousTrack' })[event.code] || event.key;
     const binding = shortcut([event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift',
       event.metaKey && 'Super', key].filter(Boolean).join('+'));
     if (binding) {
@@ -270,11 +276,8 @@
     statuses();
   });
   const picker = $('discord-picker');
-  const search = $('discord-search');
   const servers = $('discord-servers');
   let directoryBusy = false;
-  let filterTimer;
-  let filterRevision = 0;
   let groups = [];
   let autoConnect = false;
 
@@ -289,18 +292,14 @@
       groups = guilds.map(guild => {
         const section = document.createElement('details');
         const summary = document.createElement('summary');
-        const badge = document.createElement('span');
-        badge.className = 'discord-guild-icon';
-        badge.textContent = (guild.name || '').match(/[\p{L}\p{N}]+/gu)?.map(part => part[0]).join('').slice(0, 4).toUpperCase() || '#';
+        section.name = 'discord-guild';
         if (/^(?:a_)?[0-9a-f]{32}$/u.test(guild.icon) && /^\d{17,20}$/u.test(guild.id)) {
           const image = document.createElement('img');
           image.alt = '';
+          image.className = 'discord-guild-icon';
+          image.onload = () => summary.prepend(image);
           image.src = 'https://cdn.discordapp.com/icons/' + guild.id + '/' + guild.icon + '.webp?size=32';
-          image.onload = () => { badge.textContent = ''; badge.classList.add('has-image'); };
-          image.onerror = () => image.remove();
-          badge.append(image);
         }
-        summary.append(badge);
         const title = document.createElement('span');
         title.className = 'discord-guild-name';
         title.textContent = guild.name || '';
@@ -333,35 +332,17 @@
           });
         }
         section.ontoggle = () => { if (section.open) load(); };
-        return { section, load, guild };
+        return section;
       });
-      servers.replaceChildren(...groups.map(group => group.section));
+      servers.replaceChildren(...groups);
     } catch { error = 'killfeedLoadError'; }
     finally { directoryBusy = false; statuses(); }
   }
 
-  search.oninput = () => {
-    const revision = ++filterRevision;
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(async () => {
-      const query = search.value.trim().toLowerCase().replace(/^#/u, '');
-      for (const { section, guild, load } of groups) {
-        if (revision !== filterRevision || picker.hidden) return;
-        const match = guild.name.toLowerCase().includes(query);
-        const items = query && !match ? await load() : [...section.querySelectorAll('button')];
-        if (revision !== filterRevision) return;
-        for (const item of items) item.hidden = !match && !item.textContent.toLowerCase().includes(query);
-        section.hidden = !match && !items.some(item => !item.hidden);
-        section.open = Boolean(query && !match && !section.hidden);
-      }
-    }, 350);
-  };
   $('killfeed-streamkit').onclick = async () => {
     if (!state?.settings.streamkitLinked && !state?.channelName) return connect();
     if (await save({ streamkitDisconnected: true })) {
-      filterRevision++;
       autoConnect = false;
-      search.value = '';
       groups = [];
       servers.replaceChildren();
     }

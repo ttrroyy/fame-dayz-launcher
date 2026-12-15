@@ -661,6 +661,7 @@ function libraryRow(mod) {
   cell(row, '', 'checkbox-cell').append(hitbox);
   const name = button(mod.name, mod.name, () => toggleModInfo(mod, row), 'row-name cell-ellipsis');
   name.dataset.key = 'name';
+  name.setAttribute('aria-expanded', String(modInfoFor === mod.id));
   row.insertCell().append(name);
   cell(row, '', 'mod-state');
   renderModDownload(row, mod);
@@ -668,7 +669,7 @@ function libraryRow(mod) {
   cell(row, mod.updated ? dateFormat.format(mod.updated) : '—', 'muted');
   const actions = row.insertCell();
   actions.className = 'row-actions';
-  const link = iconButton('link', tr('openWorkshop'), () => libraryAction('workshop', mod));
+  const link = iconButton('steam', tr('openWorkshop'), () => libraryAction('workshop', mod));
   const reload = iconButton('refresh', tr('refresh'), () => libraryAction('download', mod));
   const folder = iconButton('folder', tr('openFolder'), () => libraryAction('folder', mod));
   const remove = iconButton('close', tr('unsubscribe'), () => confirmUnsubscribe(mod));
@@ -694,6 +695,7 @@ let modInfoFor;
 
 function closeModInfo() {
   if (!modInfoEl) return;
+  modInfoEl.previousElementSibling?.querySelector('.row-name')?.setAttribute('aria-expanded', 'false');
   modInfoEl.remove();
   modInfoEl = undefined;
   modInfoFor = undefined;
@@ -706,27 +708,30 @@ function modStatusKey(mod) {
   return 'modInfoStatusMissing';
 }
 
-function positionModInfo(row) {
-  if (!modInfoEl || !row.isConnected) return;
-  const rect = row.getBoundingClientRect();
-  const height = modInfoEl.offsetHeight;
-  const below = rect.bottom + 3;
-  const top = below + height > window.innerHeight - 8 && rect.top - height - 3 > 8 ? rect.top - height - 3 : below;
-  modInfoEl.style.top = Math.round(top) + 'px';
-  modInfoEl.style.left = Math.round(rect.left) + 'px';
-  modInfoEl.style.minWidth = Math.round(rect.width) + 'px';
-}
-
 function toggleModInfo(mod, row) {
   if (modInfoFor === mod.id) return closeModInfo();
   closeModInfo();
   modInfoFor = mod.id;
-  const panel = modInfoEl = document.createElement('div');
-  panel.className = 'mod-info-popover';
+  const details = modInfoEl = document.createElement('tr');
+  details.className = 'mod-info-row';
+  const area = details.insertCell();
+  area.colSpan = row.cells.length;
+  const panel = document.createElement('div');
+  panel.className = 'mod-info-panel';
+  const cover = document.createElement('div');
+  cover.className = 'mod-info-cover';
+  const placeholder = document.createElement('span');
+  placeholder.className = 'icon';
+  placeholder.dataset.icon = 'box';
+  cover.append(placeholder);
+  panel.append(cover);
+  const updated = time => time ? new Date(time).toLocaleString(locale[language], {
+    dateStyle: 'medium', timeStyle: 'short',
+  }) : '—';
   const lines = [
     [tr('modInfoSourceLabel'), tr('modInfoSource')],
     [tr('modInfoAuthor'), tr('modInfoAuthorLoading'), 'author'],
-    [tr('modInfoUpdated'), mod.updated ? dateFormat.format(mod.updated) : '—'],
+    [tr('modInfoUpdated'), updated(mod.updated), 'updated'],
     [tr('modInfoSize'), fileSize(mod.bytes)],
     [tr('modInfoStatusLabel'), tr(modStatusKey(mod))],
     [tr('modInfoNetwork'), tr(mod.subscribed ? 'modInfoSubscribed' : 'modInfoUnsubscribed')],
@@ -744,24 +749,36 @@ function toggleModInfo(mod, row) {
     line.append(caption, text);
     panel.append(line);
   }
-  document.body.append(panel);
-  positionModInfo(row);
-  const fillAuthor = author => {
-    if (modInfoFor !== mod.id || !modInfoEl) return;
-    const value = modInfoEl.querySelector('[data-field="author"]');
-    if (value) value.textContent = author;
-    positionModInfo(row);
-  };
-  api.modInfo(mod.id)
-    .then(info => fillAuthor(info?.author || tr('modInfoAuthorUnknown')))
-    .catch(() => fillAuthor(tr('modInfoAuthorUnknown')));
+  area.append(panel);
+  row.after(details);
+  row.querySelector('.row-name').setAttribute('aria-expanded', 'true');
+  details.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  api.modInfo(mod.id).catch(() => null).then(info => {
+    if (modInfoEl !== details) return;
+    panel.querySelector('[data-field="author"]').textContent = info?.author || tr('modInfoAuthorUnknown');
+    if (info?.updated) panel.querySelector('[data-field="updated"]').textContent = updated(info.updated);
+    if (info?.preview) {
+      const image = new Image();
+      image.alt = mod.name;
+      image.decoding = 'async';
+      image.referrerPolicy = 'no-referrer';
+      image.onload = () => cover.replaceChildren(image);
+      image.src = info.preview;
+    }
+  });
 }
 
 document.addEventListener('click', event => {
   if (modInfoEl && !modInfoEl.contains(event.target) && !event.target.closest('.click-row')) closeModInfo();
 });
 document.addEventListener('keydown', event => { if (event.key === 'Escape') closeModInfo(); });
-window.addEventListener('resize', closeModInfo);
+// The virtual list counts only mod rows. Keep the extra row out of its spacer arithmetic.
+function restoreModInfo(body) {
+  if (!modInfoEl) return;
+  const owner = body.querySelector('tr[data-id="' + CSS.escape(modInfoFor) + '"]');
+  if (owner) owner.after(modInfoEl);
+  else closeModInfo();
+}
 
 const tableWindows = new Map();
 function paint(view, force) {
@@ -776,6 +793,7 @@ function paint(view, force) {
   const end = Math.min(data.length, start + Math.ceil(scroll.clientHeight / rowHeight) + batch * 3);
   const previous = tableWindows.get(view);
   if (!force && previous?.data === data && previous.start === start && previous.end === end) return;
+  if (!isServers) modInfoEl?.remove();
   const makeRow = isServers ? serverRow : libraryRow;
   if (!force && previous?.data === data && start < previous.end && end > previous.start) {
     const { before, after } = previous;
@@ -788,6 +806,7 @@ function paint(view, force) {
     before.firstElementChild.style.height = start * rowHeight + 'px';
     after.firstElementChild.style.height = (data.length - end) * rowHeight + 'px';
     tableWindows.set(view, { data, start, end, before, after });
+    if (!isServers) restoreModInfo(body);
     if (isServers) scheduleVisibleDetails();
     return;
   }
@@ -818,6 +837,7 @@ function paint(view, force) {
   const after = spacer((data.length - end) * rowHeight);
   body.replaceChildren(fragment);
   tableWindows.set(view, { data, start, end, before, after });
+  if (!isServers) restoreModInfo(body);
   if (isServers) scheduleVisibleDetails();
 }
 
@@ -1233,10 +1253,16 @@ const nicknameSegments = new Intl.Segmenter();
 function profilePreview() {
   const field = $('profile');
   const preview = $('profile-preview');
-  const displayName = field.value.replace(/:([+\w-]+):/gu, (original, name) => {
+  const expand = text => text.replace(/:([+\w-]+):/gu, (original, name) => {
     const key = name.toLowerCase();
     return Object.hasOwn(emojiShortcodes, key) ? emojiShortcodes[key] : original;
   });
+  const displayName = expand(field.value);
+  if (displayName !== field.value) {
+    const caret = expand(field.value.slice(0, field.selectionStart)).length;
+    field.value = displayName;
+    field.setSelectionRange(caret, caret);
+  }
   const graphemes = [...nicknameSegments.segment(displayName)].map(item => item.segment);
   let hasEmoji = false;
   preview.replaceChildren(...graphemes.map(part => {
@@ -2118,7 +2144,6 @@ $('settings-form').onsubmit = async event => {
 };
 let frame = 0;
 for (const id of ['server-scroll', 'library-scroll']) $(id).addEventListener('scroll', () => {
-  closeModInfo();
   scrolling = true;
   clearTimeout(scrollIdle);
   scrollIdle = setTimeout(() => {

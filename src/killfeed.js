@@ -14,18 +14,27 @@ const widgetCss = 'html,body,#root { height:100%; width:100%; margin:0; backgrou
   readFileSync(path.join(__dirname, 'killfeed-widget.css'), 'utf8');
 const aliasesScript = readFileSync(path.join(__dirname, 'data', 'emoji-shortcodes.js'), 'utf8');
 const emojiDir = path.join(__dirname, '..', 'node_modules', '@twemoji', 'svg');
-const emojiBase = 'fdzl-emoji://local/';
-const icons = Object.fromEntries(readdirSync(emojiDir).filter(file => /^[a-f0-9-]+\.svg$/u.test(file)).map(file => {
+const emojiFiles = new Map(readdirSync(emojiDir).filter(file => /^[a-f0-9-]+\.svg$/u.test(file)).map(file => {
   const symbol = String.fromCodePoint(...file.slice(0, -4).split('-').map(hex => parseInt(hex, 16)));
-  return [symbol, emojiBase + file];
+  return [symbol, file];
 }));
+const svgUrl = image => 'data:image/svg+xml;base64,' + image.toString('base64');
+// StreamKit accepts inline images. Send common icons immediately, then only the ones used by this feed.
+const icons = Object.fromEntries([...emojiFiles].map(([key, file]) =>
+  [key, '👤💀🔫📏⚔🔥'.includes(key) ? svgUrl(readFileSync(path.join(emojiDir, file))) : null]));
+async function supplyEmoji(contents, keys) {
+  if (!Array.isArray(keys) || !keys.length) return;
+  const entries = await Promise.all(keys.slice(0, 64).filter(key => emojiFiles.has(key)).map(async key =>
+    [key, svgUrl(await readFile(path.join(emojiDir, emojiFiles.get(key))))]));
+  if (!contents.isDestroyed()) await contents.executeJavaScript('window.fdzlIcons?.applyBatch(' + JSON.stringify(entries) + ')');
+}
 const formattingScript = language => '(() => {\n' + aliasesScript + '\n(' + showKillfeedEmbeds.toString() +
   ')(document, emojiShortcodes, ' + JSON.stringify(icons) + ', ' + JSON.stringify(language) + ', ' +
   alignLatestMessages.toString() + '); })()';
-const channelStatusScript = "(() => { if (window.rpc?.authenticated === false) return {}; " +
+const channelStatusScript = "(() => { if (window.rpc?.authenticated === false) return { icons: window.fdzlIcons?.needed() }; " +
   "const name = document.querySelector('[class*=\"Chat_channelName__\"]')?.textContent?.replace(/^\\s*#/, '').trim(); " +
   "const avatar = [...document.querySelectorAll('img.fdzl-killfeed-avatar')].at(-1)?.src; " +
-  "return name && name !== 'loading..' ? { name: name.slice(0, 100), avatar } : {}; })()";
+  "return { name: name && name !== 'loading..' ? name.slice(0, 100) : '', avatar, icons: window.fdzlIcons?.needed() }; })()";
 const discordAvatar = /^https:\/\/cdn\.discordapp\.com\/avatars\/\d{17,20}\/(?:a_)?[0-9a-f]{32}\.webp\?size=32$/u;
 const setupUrl = origin + '/overlay';
 const controlLabels = {
@@ -185,11 +194,14 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     if (registered) globalShortcut.unregister(registered);
     registered = '';
     if (!binding || unavailable === binding) return;
-    if (globalShortcut.register(binding, toggleReading)) registered = binding;
-    else {
-      unavailable = binding;
-      publish();
-    }
+    try {
+      if (globalShortcut.register(binding, toggleReading)) {
+        registered = binding;
+        return;
+      }
+    } catch { /* The platform may reject a reserved accelerator. */ }
+    unavailable = binding;
+    publish();
   }
 
   function overlaySession() {
@@ -205,20 +217,8 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     isolated.setPermissionRequestHandler((contents, permission, callback, details) => {
       callback(allowedPermission(contents, permission, details.requestingUrl));
     });
-    isolated.protocol.handle('fdzl-emoji', async request => {
-      const file = request.url.slice(emojiBase.length);
-      if (!request.url.startsWith(emojiBase) || !/^[a-f0-9-]{1,128}\.svg$/u.test(file)) return new Response(null, { status: 404 });
-      try {
-        return new Response(await readFile(path.join(emojiDir, file)), {
-          headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=86400' },
-        });
-      } catch {
-        return new Response(null, { status: 404 });
-      }
-    });
     isolated.webRequest.onBeforeRequest((request, done) => {
       const url = new URL(request.url);
-      if (request.url.startsWith(emojiBase)) return done({ cancel: request.resourceType !== 'image' });
       const discord = url.origin === origin || url.origin === 'https://cdn.discordapp.com' ||
         url.origin === 'https://media.discordapp.net' || url.origin === 'https://cdn.discordapp.net';
       const rpc = url.protocol === 'ws:' && url.hostname === '127.0.0.1' &&
@@ -321,6 +321,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     });
     const current = overlay = { window: widget, paint: Promise.resolve(), frame };
     widget.setIgnoreMouseEvents(true);
+    widget.webContents.setZoomFactor(1);
     widget.setAlwaysOnTop(true, 'screen-saver');
     lockNavigation(widget.webContents);
     widget.on('blur', () => stopReading(current, false));
@@ -370,6 +371,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       current.nextStatus = Date.now() + 1200;
       current.window.webContents.executeJavaScript(channelStatusScript).then(result => {
         if (overlay !== current) return;
+        supplyEmoji(current.window.webContents, result?.icons).catch(() => {});
         const name = typeof result?.name === 'string' ? result.name : '';
         if (name && !settings.streamkitLinked && !current.remembering) {
           current.remembering = true;
@@ -393,9 +395,14 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       if (current.window.isVisible()) current.window.hide();
       return;
     }
-    if (Object.keys(frame).some(key => overlay.frame[key] !== frame[key])) {
-      overlay.window.setBounds(frame);
-      overlay.frame = frame;
+    // Windows may reposition a hidden overlay when DayZ changes resolution or DPI.
+    if (!current.window.isVisible() || Date.now() >= (current.nextBoundsCheck || 0)) {
+      current.frame = current.window.getBounds();
+      current.nextBoundsCheck = Date.now() + 1000;
+    }
+    if (Object.keys(frame).some(key => current.frame[key] !== frame[key])) {
+      current.window.setBounds(frame);
+      current.frame = frame;
     }
     if (!current.ready) return;
     if (!current.window.isVisible()) {

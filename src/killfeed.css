@@ -22,7 +22,6 @@
 #killfeed-channel-name { overflow-wrap: anywhere; }
 #discord-picker summary { cursor: pointer; padding: 5px 0; overflow-wrap: anywhere; }
 #discord-picker img { width: 22px; height: 22px; object-fit: cover; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
-#discord-search { width: 100%; margin: 4px 0; }
 #discord-servers { max-height: 225px; overflow: auto; }
 #discord-servers button { width: 100%; background: transparent; text-align: left; border: 0; padding: 3px 4px 3px 18px; white-space: normal; overflow-wrap: anywhere; }
 #discord-servers button:hover { background: #343439; }

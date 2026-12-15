@@ -6,6 +6,7 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
   const day = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
   const botLabel = { ru: 'БОТ', uk: 'БОТ', en: 'BOT' }[language] || 'BOT';
 
+  const needed = new Set();
   const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   function symbols(value) {
     if (!/[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(value)) return [{ type: 'text', content: value }];
@@ -14,7 +15,10 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
     for (const { segment } of segments.segment(value)) {
       const key = segment.includes('\u200d') ? segment : segment.replace(/\ufe0f/gu, '');
       if (segment === '⚔') text += '⚔\ufe0e';
-      else if (Object.hasOwn(icons, key)) {
+      else if (icons[key] === null) {
+        needed.add(key);
+        text += segment;
+      } else if (Object.hasOwn(icons, key)) {
         if (text) parts.push({ type: 'text', content: text });
         text = '';
         parts.push({ type: 'emoji', alt: segment, src: icons[key] });
@@ -86,7 +90,7 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
       }
       const rows = [
         title.length ? [{ type: 'strong', content: title }] : [],
-        parsed(embed.description),
+        ...(typeof embed.description === 'string' ? embed.description.slice(0, 4000).split(/\r?\n/u).map(line => parsed(line)) : []),
         ...fields.map(field => [...parsed(field?.name), ...parsed(typeof field?.value === 'string' ? ' ' + field.value : '')]),
       ].filter(line => line.length);
       if (!rows.length && !footer.length) return [];
@@ -105,6 +109,25 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
       const chat = fiber.stateNode;
       if (chat?.messageContainer !== list || !Array.isArray(chat.state?.messages) ||
           typeof chat.renderMessage !== 'function' || typeof chat.forceUpdate !== 'function') continue;
+      if (document.defaultView) document.defaultView.fdzlIcons = {
+        needed: () => [...needed].slice(0, 64),
+        applyBatch(entries) {
+          for (const [key, src] of entries) {
+            if (needed.delete(key)) icons[key] = src;
+          }
+          chat.forceUpdate();
+        },
+      };
+      list.addEventListener('error', event => {
+        const image = event.target;
+        if (image.tagName === 'IMG' && !image.classList.contains('fdzl-killfeed-avatar')) {
+          image.style.display = 'none';
+          if (image.alt && !image.dataset.fallback) {
+            image.dataset.fallback = 'true';
+            image.after(document.createTextNode(image.alt));
+          }
+        }
+      }, true);
       const render = chat.renderMessage;
       let following = true;
       let alignedTop;

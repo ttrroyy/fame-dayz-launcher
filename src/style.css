@@ -116,9 +116,13 @@ details:not([open]) > :is(.launch-popover, .language-menu) { display: none; }
 [data-icon="restore"] { --glyph: 16; }
 [data-icon="lock"] { --glyph: 17; }
 [data-icon="copy"] { --glyph: 18; }
-[data-icon="pause"] { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='4.4' y='3.3' width='2.6' height='9.4' rx='.7'/%3E%3Crect x='9' y='3.3' width='2.6' height='9.4' rx='.7'/%3E%3C/svg%3E") no-repeat center / 16px 16px; }
+[data-icon="pause"] {
+  mask: none;
+  background: linear-gradient(currentColor 0 0) 4px center / 3px 10px no-repeat,
+              linear-gradient(currentColor 0 0) 9px center / 3px 10px no-repeat;
+}
 [data-icon="stop"] { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.8' y='3.8' width='8.4' height='8.4' rx='1.1'/%3E%3C/svg%3E") no-repeat center / 16px 16px; }
-[data-icon="link"] { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.1-2.1a2.6 2.6 0 1 0-3.7-3.7l-1 1'/%3E%3Cpath d='M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.4 8.9a2.6 2.6 0 1 0 3.7 3.7l1-1'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / 16px 16px; }
+[data-icon="steam"] { mask: url('steam-workshop.svg') no-repeat center / 16px 16px; mask-mode: luminance; background: #fff; }
 .network-offline {
   display: inline-block; vertical-align: -3px; margin-right: 5px; width: 16px; height: 16px;
   background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23efa099' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M1 5Q8 -1 15 5M3 8Q6 5 10 6M5 11Q6 10 7 10M7 13h.2M10 10l4 4m0 -4l-4 4'/%3E%3C/svg%3E");
@@ -369,8 +373,6 @@ dialog form { display: grid; gap: 12px; }
 .profile-field input.emoji-inline { color: transparent; caret-color: var(--ink); }
 .profile-preview { position: absolute; inset: 1px; padding: 0 8px; overflow: hidden; white-space: pre;
   font: 13px/29px "Bahnschrift", "Segoe UI Emoji", "Segoe UI", sans-serif; pointer-events: none; }
-.profile-field input.emoji-inline:focus { color: var(--ink); }
-.profile-field input:focus + .profile-preview { position: static; }
 .profile-glyph { position: relative; color: transparent; }
 .profile-glyph img { position: absolute; left: 50%; top: calc(50% - 1px); width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -392,21 +394,22 @@ dialog form { display: grid; gap: 12px; }
 .binding-field .clear-field:disabled, .binding-field .clear-field[hidden], #killfeed-clear-link[hidden] { display: none; }
 #overlay-admin-status:empty, #killfeed-admin-status:empty, #killfeed-settings-status:empty, #killfeed-status:empty { display: none; }
 #discord-picker { margin: 0; }
-.discord-picker-title { margin: 0 0 6px; font-size: 12px; color: var(--muted); }
-#discord-search { width: 100%; margin: 4px 0 6px; }
+.discord-picker-title { font: inherit; color: var(--ink); font-weight: 600; }
 #discord-servers { max-height: 240px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 5px; background: var(--rail); }
 #discord-servers:empty { display: none; }
 #discord-servers > details > summary { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; list-style: none; color: var(--ink); }
 #discord-servers > details > summary::-webkit-details-marker { display: none; }
-#discord-servers > details > summary::after { content: ""; flex: none; width: 11px; height: 11px; margin-left: auto; opacity: .65; background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat center / contain; transition: transform .15s; }
-#discord-servers > details[open] > summary::after { transform: rotate(180deg); }
+#discord-picker summary { display: flex; align-items: center; list-style: none; }
+#discord-picker summary::after {
+  content: ""; flex: none; width: 6px; height: 6px; margin: -3px 3px 0 auto; opacity: .8;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+#discord-picker[open] > summary::after, #discord-servers > details[open] > summary::after {
+  transform: rotate(225deg); margin-top: 3px;
+}
 #discord-servers > details > summary:hover { background: var(--panel); }
 #discord-servers > details + details { border-top: 1px solid var(--edge); }
-.discord-guild-icon { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--accent, #5865f2); color: #fff; font-size: 9px; font-weight: 700; letter-spacing: -.3px; line-height: 1; overflow: hidden; }
-.discord-guild-icon.has-image { background: transparent; }
-.discord-guild-icon img { width: 100%; height: 100%; object-fit: cover; }
+.discord-guild-icon { flex: none; }
 .discord-guild-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .discord-channel { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; border: none; border-radius: 0;
   background: transparent; padding: 5px 10px 5px 26px; color: var(--muted); min-width: 0; }
@@ -414,9 +417,19 @@ dialog form { display: grid; gap: 12px; }
 .discord-channel-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .discord-channel:hover { background: var(--panel); color: var(--ink); }
 .discord-channel:hover::before { color: var(--ink); }
-.mod-info-popover { position: fixed; z-index: 40; max-width: 420px; padding: 10px 12px; border: 1px solid var(--edge);
-  border-radius: 7px; background: var(--panel); box-shadow: 0 8px 22px rgba(0, 0, 0, .45); display: grid; gap: 5px; }
-.mod-info-line { display: grid; grid-template-columns: 120px 1fr; gap: 10px; align-items: baseline; font-size: 12px; }
+.mod-info-row td { padding: 0; background: var(--rail); }
+.mod-info-panel {
+  display: grid; grid-template-columns: 64px repeat(2, minmax(0, 1fr)); gap: 5px 20px;
+  padding: 12px 16px 12px 46px; align-items: center;
+}
+.mod-info-cover { grid-row: span 3; display: grid; place-items: center; width: 64px; height: 64px;
+  background: var(--panel); border-radius: 6px; overflow: hidden; color: var(--muted); }
+.mod-info-cover img { width: 100%; height: 100%; object-fit: cover; }
+.mod-info-line { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) {
+  .mod-info-panel { animation: mod-info-in .16s ease-out; }
+  @keyframes mod-info-in { from { opacity: 0; transform: translateY(-5px); } }
+}
 .mod-info-label { color: var(--muted); }
 .mod-info-value { color: var(--ink); overflow-wrap: anywhere; }
 .mod-transfer { display: flex; gap: 8px; align-items: center; }

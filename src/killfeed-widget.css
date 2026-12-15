@@ -1,4 +1,6 @@
 [class*="Chat_chatContainer__"] {
+  margin: 0 !important;
+  padding: 0 !important;
   display: flex !important;
   flex-direction: column !important;
   width: calc(100% / var(--fdzl-width-stretch, 1)) !important;
@@ -55,8 +57,8 @@
 [data-fdzl-killfeed-edge="se"] { bottom: 0; right: 0; width: 11px; height: 11px; cursor: nwse-resize; }
 [class*="Chat_channelName__"], [class*="Chat_messages__"] { background: transparent !important; }
 [class*="Chat_message__"] {
-  display: grid;
-  width: calc(430px * var(--fdzl-text-scale, 1.2));
+  display: grid !important;
+  width: 100% !important;
   max-width: 100%;
   grid-template-columns: minmax(0, max-content) minmax(0, auto) minmax(0, 1fr);
   align-items: center;
@@ -65,7 +67,7 @@
   padding: 0 3px 8px !important;
   max-height: none !important;
   overflow: visible !important;
-  font: calc(13px * var(--fdzl-text-scale, 1.2))/1.26 "Segoe UI", "Segoe UI Emoji", sans-serif;
+  font: calc(13px * var(--fdzl-text-scale, 1.2))/1.26 "Segoe UI", "Segoe UI Emoji", sans-serif !important;
 }
 [class*="Chat_message__"] + [class*="Chat_message__"] { padding-top: 5px !important; }
 [class*="Chat_messageHidden__"] { display: none !important; }
@@ -100,9 +102,10 @@
   min-width: 0;
   word-break: normal !important;
 }
-[class*="Chat_emoji__"] { width: 1.25em !important; height: 1.25em !important; object-fit: contain; vertical-align: -.22em !important; }
-.fdzl-card-line { display: block; min-width: 0; }
-.fdzl-killfeed-card :is(strong,b,span) { white-space: pre-line !important; overflow-wrap: anywhere !important; }
+[class*="Chat_emoji__"] { width: 1.2em !important; height: 1.2em !important; object-fit: contain; vertical-align: -.2em !important; }
+.fdzl-killfeed-card :is(strong,b,span) { white-space: pre-line !important; overflow-wrap: normal !important; }
+.fdzl-killfeed-card .fdzl-card-line :is(strong,b) { overflow-wrap: anywhere !important; }
+.fdzl-killfeed-card .fdzl-card-line { display: block; min-width: 0; text-wrap: pretty !important; }
 .fdzl-killfeed-author { min-width: 0; overflow-wrap: anywhere; }
 .fdzl-killfeed-bot {
   display: inline-flex;
@@ -141,7 +144,7 @@
   display: block;
   justify-self: start;
   width: max-content;
-  max-width: min(100%, calc(270px * var(--fdzl-text-scale, 1.2)));
+  max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
   padding: 6px 9px !important;

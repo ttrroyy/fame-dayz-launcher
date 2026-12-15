@@ -40,8 +40,9 @@ const KillfeedLayout = (() => {
     const parts = value.split('+');
     const key = parts.pop();
     const modifiers = ['Ctrl', 'Alt', 'Shift', 'Super'].filter(modifier => parts.includes(modifier));
-    if (modifiers.length !== parts.length || !/^(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]|Home|End|Insert|Delete|PageUp|PageDown|Backspace|Enter|Space|Up|Down|Left|Right|Pause)$/u.test(key)) return '';
-    if (!modifiers.length && /^[A-Z0-9]$/u.test(key)) return '';
+    const punctuation = "-=,./\\\x60[]';";
+    const supported = /^(?:F(?:[1-9]|1\d|2[0-4])|[A-Z0-9]|Home|End|Insert|Delete|PageUp|PageDown|Backspace|Enter|Space|Tab|Up|Down|Left|Right|Pause|CapsLock|NumLock|ScrollLock|PrintScreen|num[0-9]|num(?:add|sub|mult|div|dec)|Volume(?:Up|Down|Mute)|Media(?:NextTrack|PreviousTrack|Stop|PlayPause))$/u;
+    if (modifiers.length !== parts.length || !(supported.test(key) || key.length === 1 && punctuation.includes(key))) return '';
     return [...modifiers, key].join('+');
   }
 
