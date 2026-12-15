@@ -321,7 +321,7 @@ function renderServerStatus() {
   label('status', tr('playerCountTitle', fmt(players), launcherVersion));
   label('range', tr('serverCount', fmt(visibleRows.length)));
   label('server-counts', [
-    refreshing ? tr('updating') : catalogError ? tr('offlineCatalog') : catalogPartial ? tr('partialCatalog') : '',
+    refreshing ? tr('updating') : catalogError ? tr('offlineCatalog') : '',
     tr('counts', fmt(official), fmt(rows.length - official)),
   ].filter(Boolean).join(' · '));
   show('empty', !visibleRows.length);

@@ -52,7 +52,7 @@
     const disconnected = state?.settings.streamkitDisconnected;
     const invalidLink = error === 'killfeedInvalidLink';
     const linked = Boolean(channel || state?.settings.streamkitLinked);
-    const status = directoryBusy ? 'streamkitPending' : (!invalidLink && error) || (disconnected && 'killfeedStreamkitDisconnected') ||
+    const status = (directoryBusy && !linked) ? 'streamkitPending' : (!invalidLink && error) || (disconnected && 'killfeedStreamkitDisconnected') ||
       (state?.loadError && 'killfeedLoadError') || (linked && 'killfeedConnected') ||
       (state?.settings.url && (state.settings.enabled ? 'killfeedWaiting' : 'killfeedSaved'));
     const action = linked ? 'killfeedDisconnectStreamKit' : 'killfeedConnectDiscord';
@@ -290,13 +290,22 @@
       groups = guilds.map(guild => {
         const section = document.createElement('details');
         const summary = document.createElement('summary');
+        const badge = document.createElement('span');
+        badge.className = 'discord-guild-icon';
+        badge.textContent = (guild.name || '').trim().slice(0, 1).toUpperCase() || '#';
         if (/^(?:a_)?[0-9a-f]{32}$/u.test(guild.icon) && /^\d{17,20}$/u.test(guild.id)) {
           const image = document.createElement('img');
           image.alt = '';
           image.src = 'https://cdn.discordapp.com/icons/' + guild.id + '/' + guild.icon + '.webp?size=32';
-          summary.append(image);
+          image.onload = () => { badge.textContent = ''; badge.classList.add('has-image'); };
+          image.onerror = () => image.remove();
+          badge.append(image);
         }
-        summary.append(guild.name);
+        summary.append(badge);
+        const title = document.createElement('span');
+        title.className = 'discord-guild-name';
+        title.textContent = guild.name || '';
+        summary.append(title);
         section.append(summary);
         let loading;
         async function populate() {
