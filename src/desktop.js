@@ -68,8 +68,10 @@ function switchMode(target) {
   // Keep the display position/orientation from Windows, not the enumerated mode.
   const requested = Buffer.from(target.mode);
   requested.writeUInt32LE(0x005c0000, 72); // BPP, width, height, refresh rate.
-  if (changeMode(null, requested, null, 2, null) !== 0 || changeMode(null, requested, null, 4, null) !== 0) {
-    throw new Error('Windows отклонила временную смену разрешения.');
+  // CDS_TEST (2) then a dynamic change (0, not CDS_FULLSCREEN 4): the mode must persist after the
+  // launcher exits so a running game keeps it and does not crash; FDZL restores it itself.
+  if (changeMode(null, requested, null, 2, null) !== 0 || changeMode(null, requested, null, 0, null) !== 0) {
+    throw new Error('Windows отклонила смену разрешения.');
   }
   const applied = modeAt(0xffffffff) ?? target;
   return () => {

@@ -235,9 +235,9 @@ const strings = {
   trayOpen: ['Открыть FDZL', 'Open FDZL', 'Відкрити FDZL'],
   trayExit: ['Выйти из FDZL', 'Quit FDZL', 'Вийти з FDZL'],
   exitWhilePlaying: [
-    'DayZ запущена или запускается. При выходе из FDZL активные функции прицела и управления разрешением отключатся.',
-    'DayZ is running or starting. Quitting FDZL turns off active crosshair and resolution controls.',
-    'DayZ запущено або вона запускається. Після виходу з FDZL активні функції прицілу й керування роздільною здатністю вимкнуться.',
+    'DayZ запущена или запускается. FDZL закроется. Запущенная игра и её разрешение останутся как есть, незавершённый запуск будет отменён.',
+    'DayZ is running or starting. FDZL will close. A running game and its resolution stay as they are; an unfinished launch is cancelled.',
+    'DayZ запущено або запускається. FDZL закриється. Запущена гра та її роздільна здатність залишаться як є, незавершений запуск буде скасовано.',
   ],
   overrideVideo: ['Переопределять разрешение игры', 'Override game resolution', 'Перевизначати роздільну здатність гри'],
   videoOutput: ['Режим вывода', 'Display mode', 'Режим відображення'],

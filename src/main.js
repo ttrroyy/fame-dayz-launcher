@@ -521,6 +521,14 @@ async function startGame(server, modIds, password, signal) {
     .catch(error => launchProgress('reshadeRestoreFailed', error.message));
   signal.throwIfAborted();
 
+  if (launchOptions.repairBattleye) {
+    launchProgress('repairingBattleye');
+    await restoreBattleye(directory, path.join(crosshairResources(), 'fix', 'BattlEye.zip'),
+      signal, async () => { if (await dayzIsRunning(true)) throw new Error('DayZ уже запускается.'); });
+    launchProgress('battleyeRestored');
+    signal.throwIfAborted();
+  }
+
   if (crosshair.mode === 'hooks' && crosshairEnabled) {
     launchProgress('preparingHooks');
     await queueCrosshairDll(() => writeDllCrosshair(directory, legacyGeometry(crosshair),
@@ -873,6 +881,13 @@ async function requestExit() {
         defaultId: 0, cancelId: 0, noLink: true,
       });
       if (response !== 1) return;
+    }
+    const running = !launched && !stopGameJob && await dayzIsRunning().catch(() => false);
+    if (running) {
+      // Leave the running game and its display mode untouched; just close the launcher.
+      allowClose = true;
+      window.close();
+      return;
     }
     if (wasLaunching || launched || stopGameJob) await stopGame();
     restoreDisplay();
