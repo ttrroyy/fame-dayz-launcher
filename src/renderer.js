@@ -464,6 +464,50 @@ function fileSize(bytes) {
 const libraryState = new Map();
 const workshopProgress = new Map();
 let workshopPaused = false;
+
+// Sweep the loading bar 0→100 while a mod is checked but has no real byte progress yet
+// (e.g. an "update" that turns out to have nothing to download), so there is still feedback.
+const modSweeps = new Map();
+const sweepDuration = 800;
+
+function stopSweep(id) {
+  const handle = modSweeps.get(id);
+  if (handle) {
+    clearTimeout(handle.timer);
+    cancelAnimationFrame(handle.raf);
+  }
+  modSweeps.delete(id);
+}
+
+function sweepFrame(id, start) {
+  const handle = modSweeps.get(id);
+  if (!handle) return;
+  const mod = library.find(item => item.id === id);
+  const row = $('library').querySelector('tr[data-id="' + CSS.escape(id) + '"]');
+  const progress = workshopProgress.get(id) || mod?.progress;
+  if (!mod || !row || progress?.total > 0 || !modBusy(mod)) {
+    modSweeps.delete(id);
+    if (mod && row) renderModDownload(row, mod);
+    return;
+  }
+  const box = row.querySelector('.mod-transfer');
+  if (box) {
+    const percent = Math.min(100, Math.round((Date.now() - start) / sweepDuration * 100));
+    box.querySelector('progress').value = percent;
+    box.querySelector('span').textContent = percent + '%';
+  }
+  handle.raf = requestAnimationFrame(() => sweepFrame(id, start));
+}
+
+function startSweep(id) {
+  if (modSweeps.has(id)) return;
+  // Delay before sweeping so real downloads (which report byte progress quickly) never trigger it.
+  const handle = { raf: 0, timer: setTimeout(() => {
+    handle.timer = 0;
+    handle.raf = requestAnimationFrame(() => sweepFrame(id, Date.now()));
+  }, 250) };
+  modSweeps.set(id, handle);
+}
 let pollingWorkshop = false;
 
 function setWorkshopPaused(value) {
@@ -507,7 +551,8 @@ async function pollWorkshop() {
 
 function renderModDownload(row, mod) {
   const progress = workshopProgress.get(mod.id) || mod.progress;
-  const percent = progress?.total ? Math.floor(100 * progress.downloaded / progress.total) : 0;
+  const hasReal = progress?.total > 0;
+  const percent = hasReal ? Math.floor(100 * progress.downloaded / progress.total) : 0;
   const state = row.querySelector('.mod-state');
   if (modBusy(mod)) {
     if (!state.firstElementChild) {
@@ -519,10 +564,22 @@ function renderModDownload(row, mod) {
       box.append(meter, document.createElement('span'));
       state.replaceChildren(box);
     }
-    state.querySelector('progress').value = percent;
-    state.querySelector('span').textContent = percent + '%';
-    state.title = progress ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod);
-  } else state.title = state.textContent = modState(mod);
+    if (hasReal) {
+      stopSweep(mod.id);
+      state.querySelector('progress').value = percent;
+      state.querySelector('span').textContent = percent + '%';
+    } else {
+      if (!modSweeps.has(mod.id)) {
+        state.querySelector('progress').value = 0;
+        state.querySelector('span').textContent = '0%';
+      }
+      startSweep(mod.id);
+    }
+    state.title = hasReal ? fileSize(progress.downloaded) + ' / ' + fileSize(progress.total) : modState(mod);
+  } else {
+    stopSweep(mod.id);
+    state.title = state.textContent = modState(mod);
+  }
   // Dim only brand-new downloads; updates of installed mods stay at full brightness.
   row.classList.toggle('mod-new', modBusy(mod) && !mod.wasInstalled && !mod.installed);
 }
