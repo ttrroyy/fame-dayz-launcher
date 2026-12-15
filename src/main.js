@@ -66,6 +66,7 @@ let gameTimer;
 let gameSpawn;
 let pingAvailabilityTimer;
 let automaticPing;
+let visiblePing;
 let stopGameJob;
 let stopGeneration = 0;
 let crosshairDllWork = Promise.resolve();
@@ -121,11 +122,12 @@ async function resolveDirect(address) {
   return id;
 }
 
-function verifyServer(server, signal) {
-  if (!verification.has(server.id)) {
+function verifyServer(server, signal, requests = verification) {
+  if (!requests.has(server.id)) {
     const task = (async () => {
       const direct = await pingServer(server, 3, signal);
       if (direct && direct.official === server.official && filterCatalog([direct]).length) return direct;
+      if (signal?.aborted) return null;
       if (steam) {
         const reply = await steam.ping(server, false, signal).catch(() => null);
         if (reply) return reply;
@@ -158,10 +160,10 @@ function verifyServer(server, signal) {
       } else directServers.set(merged.id, merged);
       const { workshopMods: _mods, ...details } = merged;
       return details;
-    }).finally(() => { verification.delete(server.id); });
-    verification.set(server.id, task);
+    }).finally(() => { requests.delete(server.id); });
+    requests.set(server.id, task);
   }
-  return verification.get(server.id);
+  return requests.get(server.id);
 }
 
 async function getLiveServer(id) {
@@ -774,6 +776,11 @@ function canAutomaticallyPing() {
   return window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && !launched && !stopGameJob;
 }
 
+function cancelVisiblePings() {
+  visiblePing?.controller.abort();
+  visiblePing = undefined;
+}
+
 function pauseAutomaticPing() {
   if (!automaticPing) return;
   const controller = automaticPing;
@@ -927,18 +934,22 @@ app.whenReady().then(async () => {
   window.on('show', syncAutomaticPing);
   window.on('restore', syncAutomaticPing);
   window.on('hide', pauseAutomaticPing);
+  window.on('hide', cancelVisiblePings);
   pingAvailabilityTimer = setInterval(syncAutomaticPing, 750);
   window.on('minimize', () => {
+    cancelVisiblePings();
     pauseAutomaticPing();
     if (launchOptions.trayOnMinimize) hideInTray();
   });
   window.on('close', event => {
+    cancelVisiblePings();
     if (allowClose) return;
     event.preventDefault();
     if (launchOptions.trayOnClose) hideInTray();
     else requestExit();
   });
   window.on('closed', () => {
+    cancelVisiblePings();
     clearInterval(pingAvailabilityTimer);
     pauseAutomaticPing();
     clearInterval(gameTimer);
@@ -1187,15 +1198,19 @@ app.whenReady().then(async () => {
   });
 
   handle('refresh-server', id => verifyServer(getServer(id)));
+  handle('cancel-visible-pings', cancelVisiblePings);
   handle('server-ping', async (id, queryPort) => {
-    const signal = automaticPing?.signal;
-    if (!signal || !canAutomaticallyPing()) return { paused: true };
+    if (!window.isVisible() || window.isMinimized() ||
+        (!(automaticPing && canAutomaticallyPing()) && !window.isFocused())) return { paused: true };
+    // A tab can be closed while a manual refresh or join still needs its own verification.
+    visiblePing ??= { controller: new AbortController(), requests: new Map() };
+    const { controller: { signal }, requests } = visiblePing;
     const server = getServer(id);
     if (server.queryPort !== queryPort) return null;
-    const updated = await verifyServer(server, signal);
+    const updated = await verifyServer(server, signal, requests);
     if (signal.aborted) return { paused: true };
     const { players, slots, queue, password, ping, pingSource, time } = updated;
-    return { players, slots, queue, password, ping, pingSource, time,
+    return { name: updated.name, players, slots, queue, password, ping, pingSource, time,
       offline: Boolean(updated.offline), provisional: Boolean(updated.provisional) };
   });
   handle('copy-address', id => {

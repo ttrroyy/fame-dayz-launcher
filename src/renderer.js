@@ -12,7 +12,9 @@ const checkedPings = new Map();
 const pingResults = new Map();
 const pingInFlight = new Set();
 let automaticPingAllowed;
-let automaticPingReadyAt = 0;
+let pingGeneration = 0;
+let pingTimer;
+let freshViewport = true;
 let pingPaintPending = false;
 let summaryTimer;
 let summaryBusy = false;
@@ -149,13 +151,16 @@ const show = (id, visible) => { $(id).hidden = !visible; };
 const fmt = value => numberFormat.format(value);
 const population = row => row.players + ' / ' + row.slots + (row.queue > 0 ? ' (+' + fmt(row.queue) + ')' : '');
 const measuredPing = row => !row.offline && (row.pingSource === 'udp' || row.pingSource === 'steam') &&
-  Number.isFinite(row.ping) && row.ping >= 0 && Date.now() - row.pingCheckedAt < visibleRefreshMs;
+  Number.isFinite(row.ping) && row.ping >= 0 && Number.isFinite(row.pingCheckedAt);
 const pingKey = row => row.id + '/' + row.queryPort;
+function serverTitle(row) {
+  const name = (row.name || '').replace(/\p{Cc}/gu, '').trim();
+  return name.replace(/[\p{Cf}\s]/gu, '') ? name : row.id;
+}
 const withMeasuredPing = row => {
   const measured = pingResults.get(pingKey(row));
-  const latest = measured && measured.pingCheckedAt > (row.pingCheckedAt || 0) ?
+  return measured && measured.pingCheckedAt > (row.pingCheckedAt || 0) ?
     { ...row, ...measured } : row;
-  return Number.isFinite(latest.ping) && !measuredPing(latest) ? { ...latest, ping: null, pingSource: undefined } : latest;
 };
 const ping = row => measuredPing(row) ? row.ping + ' ' + tr('ms') : '—';
 const mapName = value => mapNames[value.toLowerCase()] || value;
@@ -246,7 +251,11 @@ function setRows(next, defer = false) {
   const scroller = $('server-scroll');
   const offset = scroller.scrollTop;
   const anchor = offset > rowHeight * 2 ? visibleRows[Math.floor(offset / rowHeight)]?.id : null;
-  rows = next = next.map(withMeasuredPing);
+  rows = next = next.map(row => {
+    const latest = withMeasuredPing(row);
+    const name = serverTitle(latest);
+    return name === latest.name ? latest : { ...latest, name };
+  });
   if (!serverTab()) renderServerStatus();
   else {
     updateOptions();
@@ -913,16 +922,30 @@ function paintMeasuredPings() {
   });
 }
 
+function stopVisiblePings() {
+  pingGeneration++;
+  clearTimeout(pingTimer);
+  pingTimer = undefined;
+  freshViewport = true;
+  pingInFlight.clear();
+  api.cancelVisiblePings().catch(() => {});
+}
+
 function updateVisiblePings() {
-  if (document.hidden || queuedRows || !serverTab() || scrolling || Date.now() < tabReadyAt) return;
+  if (document.hidden || queuedRows || !serverTab() || (scrolling && !freshViewport) || pingTimer) return;
   // Even with background queries paused during play, refresh the focused list.
-  const background = automaticPingAllowed && !refreshing && Date.now() >= automaticPingReadyAt;
+  const background = automaticPingAllowed && !refreshing;
   if (!background && (!document.hasFocus() || joining || stoppingGame)) return;
   const offset = Math.max(0, Math.floor($('server-scroll').scrollTop / rowHeight));
   const limit = Math.ceil($('server-scroll').clientHeight / rowHeight) + 1;
   const inView = visibleRows.slice(offset, offset + limit);
   if (selected && $('server-dialog').open) inView.unshift(selected);
-  const capacity = Math.min(background ? 16 : 4, options.threads || 8);
+  if (freshViewport && inView.length) {
+    for (const row of inView) checkedPings.delete(pingKey(row));
+    freshViewport = false;
+  }
+  const generation = pingGeneration;
+  const capacity = Math.min(background ? 8 : 4, options.threads || 8);
   const cycle = catalogCycle;
   for (const list of [inView, background ? pendingPingRows : []]) {
     for (const row of list) {
@@ -931,30 +954,34 @@ function updateVisiblePings() {
       if (!Number.isInteger(row.queryPort) || row.queryPort <= 0 ||
           pingInFlight.has(key) || checkedPings.get(key) > Date.now()) continue;
       pingInFlight.add(key);
-      const request = background ? api.serverPing(row.id, row.queryPort) : api.refreshServer(row.id);
-      request.then(result => {
-        if (cycle !== catalogCycle) return;
+      api.serverPing(row.id, row.queryPort).then(result => {
+        if (generation !== pingGeneration || cycle !== catalogCycle) return;
         if (!result || result.paused) {
           checkedPings.set(key, Date.now() + (result?.paused ? 1000 : 15000));
           return;
         }
         const pingCheckedAt = Date.now();
         checkedPings.set(key, pingCheckedAt + visibleRefreshMs);
-        pingResults.set(key, { ...result, offline: Boolean(result.offline), provisional: Boolean(result.provisional), pingCheckedAt });
+        pingResults.set(key, { ...result, name: serverTitle(result) || row.name,
+          offline: Boolean(result.offline), provisional: Boolean(result.provisional), pingCheckedAt });
         paintMeasuredPings();
       }).catch(() => {
-        if (cycle === catalogCycle) checkedPings.set(key, Date.now() + 15000);
+        if (generation === pingGeneration && cycle === catalogCycle) checkedPings.set(key, Date.now() + 15000);
       }).finally(() => {
+        if (generation !== pingGeneration) return;
         pingInFlight.delete(key);
-        if (serverTab()) setTimeout(updateVisiblePings, 120);
+        if (!pingTimer && serverTab()) pingTimer = setTimeout(() => {
+          pingTimer = undefined;
+          updateVisiblePings();
+        }, 120);
       });
     }
   }
 }
 
 function scheduleVisibleDetails() {
-  if (Date.now() < tabReadyAt) return;
   updateVisiblePings();
+  if (Date.now() < tabReadyAt) return;
   if (summaryTimer || refreshing || queuedRows || !serverTab() || summaryBusy || scrolling) return;
   summaryTimer = setTimeout(async () => {
     summaryTimer = null;
@@ -1042,17 +1069,15 @@ async function refreshOne(server, control) {
     pingResults.delete(pingKey(server));
     setRows(rows.map(row => row.id === latest.id ? latest : row));
   } catch (error) {
-    pingResults.set(pingKey(server), { ping: null, pingSource: undefined, pingCheckedAt: Date.now() });
-    paintMeasuredPings();
     label('server-counts', server.name + ' · ' + readable(error));
   } finally {
     control.disabled = false;
   }
 }
 
-// Focus, restore and scrolling all use the same per-address cooldown.
 function refreshVisibleServers() {
-  if (!document.hidden && serverTab()) scheduleVisibleDetails();
+  if (document.hidden) stopVisiblePings();
+  else if (serverTab()) scheduleVisibleDetails();
 }
 
 const statusTimers = new Map();
@@ -1076,7 +1101,7 @@ function updateDetailsHeader() {
   label('kind', tr(selected.official ? 'official' : 'community'));
   label('favorite', tr(favorites.has(selected.id) ? 'favorited' : 'favorite'));
   $('favorite').setAttribute('aria-pressed', String(favorites.has(selected.id)));
-  label('server-name', selected.name);
+  label('server-name', serverTitle(selected));
   addFlagAndText($('server-address'), selected.country, selected.id);
   label('server-players', population(selected));
   label('server-ping', ping(selected));
@@ -1791,6 +1816,7 @@ for (const control of document.querySelectorAll('[data-tab]')) control.onclick =
   if (tab === control.dataset.tab) return;
   closeModInfo();
   saveFilters();
+  if (serverTab()) stopVisiblePings();
   tab = control.dataset.tab;
   tabReadyAt = Date.now() + 240;
   clearTimeout(tabWorkTimer);
@@ -1809,7 +1835,7 @@ for (const control of document.querySelectorAll('[data-tab]')) control.onclick =
   show('killfeed-page', tab === 'killfeed');
   if (tab === 'crosshair') updateCrosshairModeLock();
   if (tab === 'mods' && library.length) updateLibrary();
-  else if (serverTab()) { restoreFilters(); resetScrollAndFilter(); }
+  else if (serverTab()) { restoreFilters(); resetScrollAndFilter(); updateVisiblePings(); }
   tabAnimation?.cancel();
   if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
     const page = $(serverTab() ? 'server-page' : tab + '-page');
@@ -2270,8 +2296,7 @@ setInterval(() => {
 api.onAutomaticPing(allowed => {
   automaticPingAllowed = allowed;
   if (allowed) {
-    automaticPingReadyAt = Date.now() + 240;
-    setTimeout(scheduleVisibleDetails, 250);
+    scheduleVisibleDetails();
   }
 });
 api.onSteamReady(() => {

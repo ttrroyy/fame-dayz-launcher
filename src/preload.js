@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   mods: id => request('mods', id),
   modSummary: ids => request('mod-summary', ids),
   refreshServer: id => request('refresh-server', id),
+  cancelVisiblePings: () => request('cancel-visible-pings'),
   serverPing: (id, queryPort) => request('server-ping', id, queryPort),
   onAutomaticPing: callback => ipcRenderer.on('automatic-ping', (_event, allowed) => callback(allowed)),
   copyAddress: id => request('copy-address', id),
