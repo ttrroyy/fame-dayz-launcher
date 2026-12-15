@@ -1507,8 +1507,8 @@ function renderUpdates() {
   label('update-status', checkingUpdates ? tr('updatesWorking') : !updateResult ? '' : !updateResult.latest ?
     tr('updateUnavailable') : updateResult.available ? tr('updateAvailable', updateResult.latest) :
       tr('latestVersion', updateResult.current));
-  show('check-updates', !updateResult?.available);
-  show('download-update', Boolean(updateResult?.available));
+  $('download-update').disabled = checkingUpdates || !updateResult?.available;
+  $('updates').classList.toggle('has-update', Boolean(updateResult?.available));
 }
 
 for (const control of document.querySelectorAll('[data-window]')) control.onclick = () => api.window(control.dataset.window);
@@ -1611,23 +1611,13 @@ $('open-releases').onclick = () => api.openReleases().catch(error => label('upda
 $('download-update').onclick = async event => {
   const control = event.currentTarget;
   if (!updateResult?.downloadAvailable) return $('open-releases').click();
-  const check = $('check-updates');
   control.disabled = true;
-  check.disabled = true;
   label('update-status', tr('updateInstalling'));
   try { await api.downloadUpdate(); }
-  catch (error) { label('update-status', readable(error)); }
-  finally {
-    control.disabled = false;
-    check.disabled = false;
-  }
+  catch (error) { label('update-status', readable(error)); control.disabled = false; }
 };
-$('check-updates').onclick = checkUpdates;
 async function checkUpdates() {
-  const control = $('check-updates');
-  if (checkingUpdates || control.disabled || Date.now() < nextUpdateCheck) return;
-  $('download-update').disabled = true;
-  control.disabled = true;
+  if (checkingUpdates || Date.now() < nextUpdateCheck) return;
   checkingUpdates = true;
   renderUpdates();
   try {
@@ -1641,11 +1631,9 @@ async function checkUpdates() {
     }
   } catch { updateResult = { latest: null }; }
   finally {
-    const cooldown = updateResult.latest ? 300000 : 30000;
-    nextUpdateCheck = Date.now() + cooldown;
+    // Re-check at most once every 15 minutes so startup and reopening the window don't spam GitHub.
+    nextUpdateCheck = Date.now() + (updateResult.latest ? 900000 : 60000);
     checkingUpdates = false;
-    $('download-update').disabled = false;
-    setTimeout(() => { if (!checkingUpdates) control.disabled = false; }, cooldown);
     renderUpdates();
   }
 }
@@ -2045,6 +2033,8 @@ api.onCatalogProgress(next => {
 });
 restoreFilters();
 setLanguage(language);
+// Check for a newer release when the launcher opens (cooldown-guarded), so the update dot is current.
+checkUpdates();
 api.installation().then(async result => {
   ({ directory, launchOptions: options } = result);
   launcherVersion = result.version;

@@ -72,6 +72,8 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .window-button.close:hover { background: #48484b; }
 .top-button { gap: 8px; height: 31px; padding: 0 10px; color: #e1e1e6; line-height: 1; }
 .top-button .icon { color: #aeb0ba; }
+.top-button.has-update { position: relative; }
+.top-button.has-update::after { content: ''; position: absolute; top: 5px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #fff; box-shadow: 0 0 4px rgba(255, 255, 255, .7); }
 .top-button > .icon, #language-current > .flag, .language-menu .flag { position: relative; top: -1px; }
 #language { position: relative; align-self: center; }
 #language summary { height: 31px; padding: 0 10px; display: grid; grid-template-columns: 18px auto 16px; align-items: center; gap: 8px; cursor: pointer; list-style: none; border-radius: 4px; line-height: 1; }
