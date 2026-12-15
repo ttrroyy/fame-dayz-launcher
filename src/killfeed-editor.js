@@ -291,7 +291,7 @@
         const summary = document.createElement('summary');
         const badge = document.createElement('span');
         badge.className = 'discord-guild-icon';
-        badge.textContent = (guild.name || '').trim().slice(0, 1).toUpperCase() || '#';
+        badge.textContent = (guild.name || '').match(/[\p{L}\p{N}]+/gu)?.map(part => part[0]).join('').slice(0, 4).toUpperCase() || '#';
         if (/^(?:a_)?[0-9a-f]{32}$/u.test(guild.icon) && /^\d{17,20}$/u.test(guild.id)) {
           const image = document.createElement('img');
           image.alt = '';
