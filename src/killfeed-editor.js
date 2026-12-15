@@ -307,6 +307,8 @@
         let loading;
         async function populate() {
           const result = await api.killfeedChannels(guild.id);
+          const sortName = channel => channel.name.replace(/^[^\p{L}\p{N}]+/u, '') || channel.name;
+          result.sort((a, b) => collator.compare(sortName(a), sortName(b)));
           const items = result.map(channel => {
             const item = button('', channel.name, () => {
               link.value = 'https://discord.com/channels/' + guild.id + '/' + channel.id;
