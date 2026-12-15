@@ -618,11 +618,11 @@ function libraryRow(mod) {
   reload.disabled = mod.updating || libraryState.has(mod.id);
   folder.disabled = !mod.installed;
   if (modBusy(mod)) {
-    const pause = button(workshopPaused ? '▶' : 'Ⅱ', tr(workshopPaused ? 'workshopResume' : 'workshopPause'),
+    const pause = iconButton(workshopPaused ? 'play' : 'pause', tr(workshopPaused ? 'workshopResume' : 'workshopPause'),
       () => $('mods-pause').click());
     actions.append(pause);
     if (!queuedJoin?.cancelled && queuedJoin?.modIds?.has(mod.id)) {
-      actions.append(button('■', tr('cancelWaiting'), () => {
+      actions.append(iconButton('stop', tr('cancelWaiting'), () => {
         if (queuedJoin) queuedJoin.cancelled = true;
         updateLibrary();
       }));
