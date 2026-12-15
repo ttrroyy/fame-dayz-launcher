@@ -3,7 +3,6 @@ const strings = {
   pixelMove: ['Переместить прицел', 'Move crosshair', 'Перемістити приціл'],
   channelPicker: ['Каналы Discord', 'Discord channels', 'Канали Discord'],
   channelSearch: ['Поиск сервера или канала', 'Search servers or channels', 'Пошук сервера або каналу'],
-  streamkitPending: ['Подтвердите доступ в Discord', 'Authorize in Discord', 'Підтвердьте доступ у Discord'],
   streamkitRetry: ['Повторить подключение', 'Reconnect', 'Повторити підключення'],
   workshopPause: ['Пауза всех загрузок Workshop', 'Pause all Workshop downloads', 'Пауза всіх завантажень Workshop'],
   workshopResume: ['Продолжить загрузки Workshop', 'Resume Workshop downloads', 'Продовжити завантаження Workshop'],
