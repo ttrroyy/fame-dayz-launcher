@@ -68,7 +68,6 @@
     $('killfeed-settings-status').textContent = shortcutStatus ? tr(shortcutStatus) : '';
     const binding = state?.settings.shortcut;
     shortcutInput.value = bindingShortcut ? '' : (binding || '').replace('Super', 'Win');
-    shortcutInput.placeholder = bindingShortcut ? tr('pressHotkey') : '';
   }
 
   function placeFrame() {

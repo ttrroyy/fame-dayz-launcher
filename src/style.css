@@ -118,8 +118,8 @@ details:not([open]) > :is(.launch-popover, .language-menu) { display: none; }
 [data-icon="copy"] { --glyph: 18; }
 [data-icon="pause"] {
   mask: none;
-  background: linear-gradient(currentColor 0 0) 4px center / 3px 10px no-repeat,
-              linear-gradient(currentColor 0 0) 9px center / 3px 10px no-repeat;
+  background: linear-gradient(currentColor 0 0) 4px center / 2px 10px no-repeat,
+              linear-gradient(currentColor 0 0) 10px center / 2px 10px no-repeat;
 }
 [data-icon="stop"] { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.8' y='3.8' width='8.4' height='8.4' rx='1.1'/%3E%3C/svg%3E") no-repeat center / 16px 16px; }
 [data-icon="steam"] { mask: url('steam-workshop.svg') no-repeat center / 16px 16px; mask-mode: luminance; background: #fff; }
@@ -428,7 +428,7 @@ dialog form { display: grid; gap: 12px; }
 .mod-info-line { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
 @media (prefers-reduced-motion: no-preference) {
   .mod-info-panel { animation: mod-info-in .16s ease-out; }
-  @keyframes mod-info-in { from { opacity: 0; transform: translateY(-5px); } }
+  @keyframes mod-info-in { from { transform: translateY(-5px); } }
 }
 .mod-info-label { color: var(--muted); }
 .mod-info-value { color: var(--ink); overflow-wrap: anywhere; }

@@ -1285,40 +1285,9 @@ app.whenReady().then(async () => {
       throw new Error('Steam не принял запрос на отписку.');
     }
   });
-  const modInfoCache = new Map();
-  handle('mod-info', async id => {
-    const key = String(id);
-    if (!/^\d+$/u.test(key)) throw new Error('Недопустимый мод.');
-    const cached = modInfoCache.get(key);
-    if (cached?.expires > Date.now()) return cached.value;
-    const result = { author: '', preview: '', updated: 0 };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch('https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/', {
-        method: 'POST', signal: controller.signal,
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: 'itemcount=1&publishedfileids%5B0%5D=' + encodeURIComponent(key),
-      });
-      const item = (await response.json())?.response?.publishedfiledetails?.[0];
-      const creator = item?.creator;
-      if (Number.isSafeInteger(item?.time_updated) && item.time_updated > 0) result.updated = item.time_updated * 1000;
-      if (/^https:\/\/(?:images\.steamusercontent\.com|steamuserimages-a\.akamaihd\.net)\/ugc\//u.test(item?.preview_url)) {
-        const image = new URL(item.preview_url);
-        image.searchParams.set('imw', '144');
-        image.searchParams.set('imh', '144');
-        result.preview = image.href;
-      }
-      if (/^\d{17}$/u.test(String(creator))) {
-        const profile = await fetch('https://steamcommunity.com/profiles/' + creator + '/?xml=1', { signal: controller.signal });
-        const name = (await profile.text()).match(/<steamID>(?:<!\[CDATA\[)?([^<\]]+)/u)?.[1];
-        if (name) result.author = name.trim().slice(0, 80);
-      }
-    } catch { /* offline or blocked: leave author empty, allow a later retry */ }
-    finally { clearTimeout(timer); }
-    modInfoCache.set(key, { value: result, expires: Date.now() + (result.author ? 300000 : 15000) });
-    return result;
-  });
+  const workshopInfo = require('./workshop-info')();
+  handle('mod-previews', workshopInfo.previews);
+  handle('mod-info', workshopInfo.details);
   handle('workshop-all', (action, picked) => {
     const client = getSteam();
     if (action !== 'download' && action !== 'unsubscribe') throw new Error('Недопустимый запрос.');

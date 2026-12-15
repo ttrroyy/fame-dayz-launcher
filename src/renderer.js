@@ -690,6 +690,48 @@ function libraryRow(mod) {
   return row;
 }
 
+const modCovers = new Map();
+let coverTimer;
+
+function preloadCover(id, url) {
+  const cached = modCovers.get(id);
+  if (cached?.url === url && (cached.ready || cached.expires > Date.now())) {
+    if (cached.ready) cached.expires = Date.now() + 300000;
+    return cached;
+  }
+  const image = new Image();
+  image.decoding = 'async';
+  image.referrerPolicy = 'no-referrer';
+  image.src = url;
+  const entry = { image, url, ready: false, expires: Date.now() + 300000 };
+  entry.loaded = image.decode().then(() => { entry.ready = true; }).catch(() => {
+    entry.expires = Date.now() + 15000;
+  });
+  modCovers.set(id, entry);
+  if (modCovers.size > 96) modCovers.delete(modCovers.keys().next().value);
+  return entry;
+}
+
+function scheduleModCovers() {
+  clearTimeout(coverTimer);
+  coverTimer = setTimeout(async () => {
+    if (tab !== 'mods' || document.hidden) return;
+    const scroll = $('library-scroll');
+    const start = Math.max(0, Math.floor(scroll.scrollTop / rowHeight) - 3);
+    const count = Math.min(50, Math.ceil(scroll.clientHeight / rowHeight) + 10);
+    const ids = visibleMods.slice(start, start + count).map(mod => String(mod.id))
+      .filter(id => !(modCovers.get(id)?.expires > Date.now()));
+    if (!ids.length) return;
+    const batch = await api.modPreviews(ids).catch(() => []);
+    if (tab !== 'mods') return;
+    for (const { id, preview } of batch) {
+      if (!preview) continue;
+      const entry = preloadCover(id, preview);
+      if (String(modInfoFor) === id) modInfoEl?.showCover(entry);
+    }
+  }, 100);
+}
+
 let modInfoEl;
 let modInfoFor;
 
@@ -720,10 +762,27 @@ function toggleModInfo(mod, row) {
   panel.className = 'mod-info-panel';
   const cover = document.createElement('div');
   cover.className = 'mod-info-cover';
-  const placeholder = document.createElement('span');
-  placeholder.className = 'icon';
-  placeholder.dataset.icon = 'box';
-  cover.append(placeholder);
+  const showCover = details.showCover = entry => {
+    if (!entry || cover.firstChild === entry.image) return;
+    if (entry.ready) {
+      entry.image.alt = mod.name;
+      cover.replaceChildren(entry.image);
+    } else {
+      entry.loaded.then(() => {
+        if (modInfoEl !== details || modCovers.get(String(mod.id)) !== entry) return;
+        if (entry.ready) showCover(entry);
+        else showFallback();
+      });
+    }
+  };
+  function showFallback() {
+    if (cover.firstChild) return;
+    const fallback = document.createElement('span');
+    fallback.className = 'icon';
+    fallback.dataset.icon = 'box';
+    cover.append(fallback);
+  }
+  showCover(modCovers.get(String(mod.id)));
   panel.append(cover);
   const updated = time => time ? new Date(time).toLocaleString(locale[language], {
     dateStyle: 'medium', timeStyle: 'short',
@@ -757,14 +816,8 @@ function toggleModInfo(mod, row) {
     if (modInfoEl !== details) return;
     panel.querySelector('[data-field="author"]').textContent = info?.author || tr('modInfoAuthorUnknown');
     if (info?.updated) panel.querySelector('[data-field="updated"]').textContent = updated(info.updated);
-    if (info?.preview) {
-      const image = new Image();
-      image.alt = mod.name;
-      image.decoding = 'async';
-      image.referrerPolicy = 'no-referrer';
-      image.onload = () => cover.replaceChildren(image);
-      image.src = info.preview;
-    }
+    if (info?.preview) showCover(preloadCover(String(mod.id), info.preview));
+    else showFallback();
   });
 }
 
@@ -793,7 +846,10 @@ function paint(view, force) {
   const end = Math.min(data.length, start + Math.ceil(scroll.clientHeight / rowHeight) + batch * 3);
   const previous = tableWindows.get(view);
   if (!force && previous?.data === data && previous.start === start && previous.end === end) return;
-  if (!isServers) modInfoEl?.remove();
+  if (!isServers) {
+    scheduleModCovers();
+    modInfoEl?.remove();
+  }
   const makeRow = isServers ? serverRow : libraryRow;
   if (!force && previous?.data === data && start < previous.end && end > previous.start) {
     const { before, after } = previous;
