@@ -67,12 +67,25 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
       });
   }
 
+  // Discord displays a field's name above its value. Some bots also flatten
+  // a complete kill card into one description, without the header newline.
+  function cardRows(value, heading = false) {
+    if (typeof value !== 'string') return [];
+    return value.slice(0, 4000).split(/\r\n?|\n|\u2028|\u2029/u).flatMap(line => {
+      const match = /^(.+?(?:⚔[\ufe0e\ufe0f]?|:crossed_swords:)(?:\*\*|__)?)[ \t]*(?=(?:👤|:bust_in_silhouette:))/u.exec(line);
+      const label = match ? match[1] : line;
+      const content = parsed(label);
+      const title = heading || match || /^(?:\*\*|__)?(?:⚔|:crossed_swords:)/u.test(label);
+      const row = title && content.length ? [{ type: 'strong', content }] : content;
+      return match ? [row, parsed(line.slice(match[0].length))] : [row];
+    });
+  }
+
   function cardsFor(message) {
     if (message.blocked || !Array.isArray(message.embeds)) return [];
     return message.embeds.slice(0, 10).flatMap(embed => {
       if (!embed || (embed.type && embed.type !== 'rich')) return [];
       const fields = Array.isArray(embed.fields) ? embed.fields.slice(0, 25) : [];
-      const title = parsed(embed.title);
       const footer = parsed(embed.footer?.text);
       const footerIcon = embed.footer?.proxy_icon_url || embed.footer?.icon_url;
       if (typeof footerIcon === 'string' && /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\//u.test(footerIcon)) {
@@ -89,9 +102,17 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
         }
       }
       const rows = [
-        title.length ? [{ type: 'strong', content: title }] : [],
-        ...(typeof embed.description === 'string' ? embed.description.slice(0, 4000).split(/\r?\n/u).map(line => parsed(line)) : []),
-        ...fields.map(field => [...parsed(field?.name), ...parsed(typeof field?.value === 'string' ? ' ' + field.value : '')]),
+        ...cardRows(embed.title, true),
+        ...cardRows(embed.description),
+        ...fields.flatMap(field => {
+          const label = typeof field?.name === 'string' ? field.name : '';
+          const value = typeof field?.value === 'string' ? field.value : '';
+          if (/(?:⚔|:crossed_swords:)/u.test(label) || /[\r\n]/u.test(value) ||
+              /^(?:👤|:bust_in_silhouette:)/u.test(value)) {
+            return [...cardRows(label, true), ...cardRows(value)];
+          }
+          return cardRows([label, value].filter(Boolean).join(' '));
+        }),
       ].filter(line => line.length);
       if (!rows.length && !footer.length) return [];
       const color = Number.isInteger(embed.color) && embed.color >= 0 && embed.color <= 0xffffff

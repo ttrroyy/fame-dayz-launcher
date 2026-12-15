@@ -91,6 +91,17 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   const lines = [{ type: 'text', content: 'Scout убил Nomad (KA-M, 7m)\nENVY убил Ranger (AK-12, 15.28m)' }];
   const plain = { id: '2', author, content: lines[0].content, content_parsed: lines };
   assert.equal(chat.renderMessage(plain).props.children[3].props.children, lines);
+  const heading = '⚔ Chernarus PLUS | 3pp №3 ⚔';
+  const event = '👤 **piskipopki** kill player 💀 **IlyaAkbar**';
+  for (const embed of [
+    { fields: [{ name: heading, value: event + '\n🔫 Weapon: BC-89\n📏 Distance: 14 m' }] },
+    { description: heading + ' ' + event + '\r\n🔫 Weapon: BC-89\r\n📏 Distance: 14 m' },
+    { title: heading, description: event, fields: [{ name: '🔫 Weapon:', value: 'BC-89' }, { name: '📏 Distance:', value: '14 m' }] },
+  ]) {
+    const card = chat.renderMessage({ ...entry, embeds: [embed] }).props.children[4];
+    assert.deepEqual(card.props.children.slice(0, -1).map(row => text(row.props.children).replaceAll('\ufe0e', '')),
+      [heading, '👤 piskipopki kill player 💀 IlyaAkbar', '🔫 Weapon: BC-89', '📏 Distance: 14 m']);
+  }
   const delayed = { ...entry, embeds: [{ description: '🌍\n**Survivor**' }] };
   const display = () => chat.renderMessage(delayed).props.children[4].props.children;
   assert.equal(text(display()[0].props.children), '🌍');

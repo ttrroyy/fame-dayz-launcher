@@ -26,6 +26,7 @@ const restoreBattleye = require('./battleye-repair');
 const { shaderIsEnabled, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
 const { readDll, isReshadeDll, moveReshadeDll, hasLegacyCrosshair, removeLegacyCrosshair } = require('./reshade-dll');
 const restoreShaders = require('./shaders-repair');
+const nvidia = require('./nvidia-profile').createProfile();
 const { readHotkey, writeHotkey } = require('./reshade-hotkey');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
@@ -518,6 +519,7 @@ async function startGame(server, modIds, password, signal) {
     signal.throwIfAborted();
   }
 
+  nvidia.restore(launchOptions.nvidia);
   const video = launchOptions.video;
   let windowMode;
   try {
@@ -893,6 +895,7 @@ app.whenReady().then(async () => {
   const savedProfile = savedLaunchOptions.profile;
   launchOptions = { splash: true, threads: 8, ...savedLaunchOptions,
     profile: typeof savedProfile === 'string' && savedProfile.trim() || 'Survivor' };
+  nvidia.restore(launchOptions.nvidia);
   crosshair = availableDesign(crosshair, launchOptions.reshadeFix);
   directory = await validInstall(saved?.directory) ? normalizeInstallPath(saved.directory) : await findDayz();
   window = new BrowserWindow({
@@ -1004,6 +1007,7 @@ app.whenReady().then(async () => {
   }));
   const profileFolder = path.join(app.getPath('documents'), 'DayZ');
   const profileUser = userInfo().username;
+  handle('dayz-nvidia-profile', () => nvidia.read());
   handle('profile-controls', async () => profileState(await readProfiles(profileFolder, profileUser)));
   let pendingUpdate;
   let installingUpdate = false;
@@ -1062,7 +1066,8 @@ app.whenReady().then(async () => {
       size: typeof options?.video?.size === 'string' ? options.video.size : '' };
     if (video.enabled) desktop.resolveMode(video.size);
     const hotkey = options?.reshadeHotkey;
-    const nextOptions = { profile, parameters, additionalMods, threads, splash: options?.splash === true,
+    const nvidiaChange = options?.nvidia;
+    const nextOptions = { profile, parameters, additionalMods, threads, nvidia: launchOptions.nvidia, splash: options?.splash === true,
       pause: options?.pause === true, video, noBenchmark: options?.noBenchmark === true,
       crosshairEnabled: options?.crosshairEnabled === true,
       launcherAdmin: options?.launcherAdmin === true,
@@ -1084,6 +1089,10 @@ app.whenReady().then(async () => {
       options?.dayzControls, async () => {
         const restoreHotkey = hotkey === undefined ? null : await writeHotkey(normalized, hotkey);
         try {
+          if (nvidiaChange !== undefined) {
+            nvidia.apply(nvidiaChange);
+            nextOptions.nvidia = { latency: nvidiaChange.smooth ? 2 : nvidiaChange.latency, smooth: nvidiaChange.smooth };
+          }
           await writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8');
         } catch (error) {
           await restoreHotkey?.();

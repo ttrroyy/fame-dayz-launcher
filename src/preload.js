@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   killfeedChannels: id => request('killfeed-channels', id),
   openKillfeedGameBar: () => request('killfeed-gamebar-open'),
   onKillfeedState: callback => ipcRenderer.on('killfeed-state', (_event, value) => callback(value)),
+  nvidiaProfile: () => request('dayz-nvidia-profile'),
   profileControls: () => request('profile-controls'),
   browseInstallation: () => request('browse-installation'),
   checkUpdates: () => request('check-updates'),

@@ -473,6 +473,21 @@
           </div>
         </div>
         <p id="profile-controls-status" aria-live="polite"></p>
+        <div class="threads-row nvidia-row">
+          <label for="nvidia-latency" data-text="nvidiaLatency"></label>
+          <select id="nvidia-latency" disabled>
+            <option value="0" data-text="nvidiaOff"></option>
+            <option value="1" data-text="nvidiaOn"></option>
+            <option value="2" data-text="nvidiaUltra"></option>
+          </select>
+        </div>
+        <div class="threads-row nvidia-row">
+          <label for="nvidia-smooth" data-text="nvidiaSmooth"></label>
+          <select id="nvidia-smooth" disabled>
+            <option value="0" data-text="nvidiaOff"></option>
+            <option value="1" data-text="nvidiaOn"></option>
+          </select>
+        </div>
         <div class="video-settings">
           <label class="option-check"><input id="video-enabled" type="checkbox"><span data-text="overrideVideo"></span></label>
           <fieldset id="video-fields" disabled>

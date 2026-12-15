@@ -376,6 +376,8 @@ dialog form { display: grid; gap: 12px; }
 .profile-glyph { position: relative; color: transparent; }
 .profile-glyph img { position: absolute; left: 50%; top: calc(50% - 1px); width: 1em; height: 1em; transform: translate(-50%, -50%); }
 .threads-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nvidia-row select { width: 130px; flex: 0 1 130px; min-width: 90px; }
+.nvidia-row select:disabled { opacity: .5; cursor: default; }
 .threads-row input { width: 58px; text-align: center; appearance: textfield; }
 .binding-row { gap: 6px; }
 .binding-field { position: relative; width: 130px; flex: 0 1 130px; min-width: 90px; }

@@ -125,6 +125,7 @@ function tr(key, ...values) {
 
 function readable(error) {
   const message = error?.message || '';
+  if (message === 'nvidiaFailed') return tr(message);
   if (message === strings.crosshairModeLocked[0]) return tr('crosshairModeLocked');
   if (message === 'DayZ уже запущена.') return tr('dayzRunning');
   if (message === 'DayZ уже запускается.') return tr('dayzLaunching');
@@ -1286,13 +1287,44 @@ function settingsValues() {
   };
 }
 
+const latencyMode = $('nvidia-latency');
+const smoothMotion = $('nvidia-smooth');
+let nvidiaBaseline;
+let manualLatency = '0';
+
+function nvidiaChange() {
+  if (!nvidiaBaseline?.available) return undefined;
+  const smooth = smoothMotion.value === '1';
+  const latency = smooth ? 2 : Number(latencyMode.value);
+  if (smooth !== nvidiaBaseline.smooth || latency !== nvidiaBaseline.latency) return { smooth, latency };
+}
+
+function showNvidiaProfile(state) {
+  nvidiaBaseline = state;
+  manualLatency = String(state?.latency ?? 0);
+  smoothMotion.value = state?.smooth ? '1' : '0';
+  latencyMode.value = state?.smooth ? '2' : manualLatency;
+  settingsChanged();
+}
+
+smoothMotion.onchange = () => {
+  if (smoothMotion.value === '1') {
+    manualLatency = latencyMode.value;
+    latencyMode.value = '2';
+  } else latencyMode.value = manualLatency;
+  settingsChanged();
+};
+latencyMode.onchange = settingsChanged;
+
 function settingsChanged() {
+  smoothMotion.disabled = savingSettings || !nvidiaBaseline?.smoothAvailable;
+  latencyMode.disabled = savingSettings || !nvidiaBaseline?.available || smoothMotion.value === '1';
   $('reshade-fix').disabled = !reshadeState || reshadeState === 'none';
   if (reshadeState === 'none') $('reshade-fix').checked = false;
   $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
   const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length &&
-    editedReshadeHotkey === undefined;
+    editedReshadeHotkey === undefined && !nvidiaChange();
   $('settings-save').disabled = savingSettings || savingCrosshair || savingCrosshairVisibility || unchanged || !$('settings-form').checkValidity() ||
     ($('video-enabled').checked && !$('video-size').value);
 }
@@ -1405,8 +1437,11 @@ async function openSettings() {
   }
   profilePreview();
   settingsBaseline = JSON.stringify(settingsValues());
-  settingsChanged();
+  showNvidiaProfile(null);
   dialog.showModal();
+  api.nvidiaProfile().then(state => {
+    if (request === profileRequest && dialog.open) showNvidiaProfile(state);
+  }).catch(() => {});
   api.displayModes().then(({ sizes, current }) => {
     if (request !== profileRequest || !dialog.open) return;
     displayModes = sizes;
@@ -2178,9 +2213,11 @@ $('settings-form').onsubmit = async event => {
     const { directory: edited, ...editedOptions } = submitted;
     const hotkey = editedReshadeHotkey;
     const dayzControls = profileChanges();
-    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls, reshadeHotkey: hotkey });
+    const nvidia = nvidiaChange();
+    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls, reshadeHotkey: hotkey, nvidia });
     ({ directory, launchOptions: options } = saved);
     if (request === profileRequest) {
+      if (nvidia) nvidiaBaseline = { ...nvidiaBaseline, ...nvidia };
       if (hotkey !== undefined) currentReshadeHotkey = hotkey;
       editedReshadeHotkey = undefined;
       settingsBaseline = JSON.stringify(submitted);

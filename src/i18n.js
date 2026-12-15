@@ -1,4 +1,12 @@
 const strings = {
+  nvidiaLatency: ['Режим низкой задержки', 'Low Latency Mode', 'Режим низької затримки'],
+  nvidiaSmooth: ['Плавное движение (Frame Gen)', 'Smooth Motion (Frame Gen)', 'Плавний рух (Frame Gen)'],
+  nvidiaOff: ['Выкл', 'Off', 'Вимк'],
+  nvidiaOn: ['Вкл', 'On', 'Увімк'],
+  nvidiaUltra: ['Ультра', 'Ultra', 'Ультра'],
+  nvidiaFailed: ['Не удалось применить настройки NVIDIA для DayZ. Откройте настройки заново, чтобы проверить профиль.',
+    'Could not apply the NVIDIA settings for DayZ. Reopen settings to check the profile.',
+    'Не вдалося застосувати налаштування NVIDIA для DayZ. Відкрийте налаштування знову, щоб перевірити профіль.'],
   scrollKey: ['Клавиша прокрутки', 'Scroll shortcut', 'Клавіша прокручування'],
   pixelMove: ['Переместить прицел', 'Move crosshair', 'Перемістити приціл'],
   channelPicker: ['Каналы Discord', 'Discord channels', 'Канали Discord'],
