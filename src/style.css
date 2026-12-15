@@ -387,10 +387,10 @@ dialog form { display: grid; gap: 12px; }
 .binding-field .clear-field:disabled, .binding-field .clear-field[hidden], #killfeed-clear-link[hidden] { display: none; }
 #overlay-admin-status:empty, #killfeed-admin-status:empty, #killfeed-settings-status:empty, #killfeed-status:empty { display: none; }
 .mod-transfer { display: flex; gap: 8px; align-items: center; }
-.mod-transfer progress { flex: 1; width: 0; height: 7px; accent-color: #9dc8f6; }
+.mod-transfer progress { flex: 1; width: 0; height: 7px; accent-color: #f0f0f1; }
 .mod-transfer span { font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
 .mod-transfer progress::-webkit-progress-bar { background: #414148; border-radius: 4px; }
-.mod-transfer progress::-webkit-progress-value { background: #9dc8f6; border-radius: 4px; }
+.mod-transfer progress::-webkit-progress-value { background: #f0f0f1; border-radius: 4px; }
 .mod-transfer progress { appearance: none; }
 .threads-row input::-webkit-inner-spin-button,
 .threads-row input::-webkit-outer-spin-button { appearance: none; margin: 0; }
