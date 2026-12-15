@@ -359,7 +359,6 @@ const strings = {
   playerCountTitle: ['FDZL {1} - {0} игроков', 'FDZL {1} - {0} players', 'FDZL {1} - {0} гравців'],
   counts: ['Официальные {0} · Сообщество {1}', 'Official {0} · Community {1}', 'Офіційні {0} · Спільнота {1}'],
   offlineCatalog: ['Каталог недоступен', 'Server list unavailable', 'Каталог недоступний'],
-  partialCatalog: ['Показан неполный каталог', 'Showing a partial server list', 'Показано неповний каталог'],
   waitSteam: ['Steam проверяет, какие серверы отвечают.', 'Steam is checking which servers respond.', 'Steam перевіряє, які сервери відповідають.'],
   noMatches: ['Нет совпадений', 'No results', 'Немає збігів'],
   adjustFilters: ['Измените фильтры или поиск.', 'Try adjusting the filters or search.', 'Змініть фільтри або пошук.'],
