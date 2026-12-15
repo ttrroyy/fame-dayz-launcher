@@ -311,7 +311,11 @@
         async function populate() {
           const result = await api.killfeedChannels(guild.id);
           const sortName = channel => channel.name.replace(/^[^\p{L}\p{N}]+/u, '') || channel.name;
-          result.sort((a, b) => collator.compare(sortName(a), sortName(b)));
+          const scriptOrder = name => /^\p{Script=Latin}/u.test(name) ? 0 : /^\p{Script=Cyrillic}/u.test(name) ? 1 : 2;
+          result.sort((a, b) => {
+            const left = sortName(a), right = sortName(b);
+            return scriptOrder(left) - scriptOrder(right) || collator.compare(left, right);
+          });
           const items = result.map(channel => {
             const item = button('', channel.name, () => {
               link.value = 'https://discord.com/channels/' + guild.id + '/' + channel.id;
