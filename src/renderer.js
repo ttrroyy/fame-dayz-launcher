@@ -669,6 +669,7 @@ function libraryRow(mod) {
   cell(row, mod.updated ? dateFormat.format(mod.updated) : '—', 'muted');
   const actions = row.insertCell();
   actions.className = 'row-actions';
+  const link = iconButton('link', tr('openWorkshop'), () => libraryAction('workshop', mod));
   const reload = iconButton('refresh', tr('refresh'), () => libraryAction('download', mod));
   const folder = iconButton('folder', tr('openFolder'), () => libraryAction('folder', mod));
   const remove = iconButton('close', tr('unsubscribe'), () => confirmUnsubscribe(mod));
@@ -684,7 +685,8 @@ function libraryRow(mod) {
         updateLibrary();
       }));
     }
-  } else actions.append(reload, folder, remove);
+    actions.append(link, remove);
+  } else actions.append(link, reload, folder, remove);
   return row;
 }
 
