@@ -1,0 +1,111 @@
+.killfeed-setting { grid-column: 1 / -1; }
+#killfeed-page {
+  display: grid;
+  grid-template-columns: minmax(222px, 280px) minmax(0, 1fr);
+  height: 100%;
+  overflow: auto;
+}
+.killfeed-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 18px 16px;
+  background: var(--rail);
+  border-right: 1px solid var(--edge);
+}
+.killfeed-controls h1, .killfeed-editor h2 { margin: 0; font-size: 15px; }
+.killfeed-controls p, .killfeed-editor p, #killfeed-settings-status { margin: 0; line-height: 1.4; }
+.killfeed-mode, #killfeed-gamebar-controls { display: grid; gap: 6px; }
+#killfeed-source { display: grid; gap: 9px; padding: 12px 0; border-block: 1px solid var(--edge); }
+#killfeed-source label { display: grid; gap: 5px; }
+#killfeed-channel-name { overflow-wrap: anywhere; }
+#discord-picker summary { cursor: pointer; padding: 5px 0; overflow-wrap: anywhere; }
+#discord-picker img { width: 22px; height: 22px; object-fit: cover; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
+#discord-servers { max-height: 225px; overflow: auto; scrollbar-color: #65656f var(--rail); }
+#discord-servers > details[open]::details-content {
+  max-height: 165px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: #777780 var(--rail);
+}
+#discord-servers button { width: 100%; background: transparent; text-align: left; border: 0; padding: 3px 4px 3px 18px; white-space: normal; overflow-wrap: anywhere; }
+#discord-servers button:hover { background: #343439; }
+.killfeed-link-field { position: relative; }
+#killfeed-link { width: 100%; padding-inline-end: 29px; }
+#killfeed-clear-link {
+  position: absolute;
+  inset: 3px 3px 3px auto;
+  width: 24px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 700 16px/1 "Segoe UI", sans-serif;
+}
+.killfeed-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.killfeed-opacity { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px; }
+.killfeed-opacity input { grid-column: span 2; width: 100%; margin: 0; padding: 0; }
+#killfeed-opacity-value { font-variant-numeric: tabular-nums; }
+.killfeed-editor { min-width: 0; display: grid; align-content: start; gap: 10px; padding: 18px; }
+#killfeed-viewport {
+  width: min(100%, 900px, calc(60vh * var(--fdzl-display-ratio, 1.7778)));
+  overflow: auto;
+  max-height: 60vh;
+  cursor: grab;
+  touch-action: none;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+#killfeed-viewport.is-panning { cursor: grabbing; }
+#killfeed-screen {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  overflow: hidden;
+  background: repeating-conic-gradient(#2c2c30 0% 25%, #222225 0% 50%) 0 0 / 24px 24px;
+}
+.killfeed-hud {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  width: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #111);
+}
+#killfeed-box {
+  position: absolute;
+  overflow: hidden;
+  color: #f0f0f1;
+}
+#killfeed-box::after {
+  content: "";
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  box-shadow: inset 0 0 0 var(--fdzl-outline-width, 1px) #d4d4d8;
+  pointer-events: none;
+}
+#killfeed-preview {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: calc(var(--fdzl-preview-width, 100%) / var(--fdzl-width-stretch, 1)) !important;
+  height: var(--fdzl-preview-height, 100%) !important;
+  transform: scale(var(--fdzl-preview-scale, 1)) scaleX(var(--fdzl-width-stretch, 1));
+  overflow: hidden;
+  --fdzl-card-accent: #e05320;
+}
+.killfeed-move { position: absolute; min-height: 0; padding: 0; border: 0; touch-action: none; }
+.killfeed-move { inset: 0; width: 100%; height: 100%; border-radius: 0; cursor: grab; }
+.killfeed-move, .killfeed-move:hover:not(:disabled) { background: transparent; }
+.killfeed-move:active { cursor: grabbing; }
+#killfeed-geometry { display: grid; grid-template-columns: repeat(4, minmax(66px, 95px)); gap: 8px; }
+#killfeed-geometry label { display: grid; gap: 4px; }
+#killfeed-geometry input { width: 100%; }
+#killfeed-status:empty, #killfeed-settings-status:empty { display: none; }
+@media (max-width: 800px) {
+  #killfeed-page { grid-template-columns: 216px minmax(0, 1fr); }
+  .killfeed-editor { padding-inline: 12px; }
+}

@@ -3,16 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: https://cdn.discordapp.com/avatars/ https://cdn.discordapp.com/icons/ https://images.steamusercontent.com/ugc/ https://steamuserimages-a.akamaihd.net/ugc/; object-src 'none'; base-uri 'none'">
   <title>FDZL</title>
   <link rel="icon" href="fdzl.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="killfeed.css">
+  <link rel="stylesheet" href="killfeed-widget.css">
   <script src="i18n.js" defer></script>
   <script src="data/emoji-shortcodes.js" defer></script>
   <script src="crosshair-images.js" defer></script>
   <script src="crosshair.js" defer></script>
   <script src="renderer.js" defer></script>
   <script src="crosshair-editor.js" defer></script>
+  <script src="killfeed-layout.js" defer></script>
+  <script src="killfeed-editor.js" defer></script>
 </head>
 <body>
   <header class="titlebar">
@@ -40,6 +44,7 @@
     <button data-tab="official" aria-pressed="false" data-text="officialServers"></button>
     <button data-tab="mods" aria-pressed="false" data-text="mods"></button>
     <button data-tab="crosshair" aria-pressed="false" data-text="crosshairTab"></button>
+    <button data-tab="killfeed" aria-pressed="false" data-text="killfeedTab"></button>
   </nav>
   <main class="workspace">
     <section id="server-page" class="page">
@@ -72,10 +77,10 @@
             <colgroup><col class="col-star"><col><col class="col-played"><col class="col-map"><col class="col-players"><col class="col-mods"><col class="col-ping"><col class="col-actions"></colgroup>
             <thead><tr>
               <th scope="col"><button class="symbol" data-sort="favorite" data-title="favorites"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2 1.8 3.7 4.1.6-3 2.9.7 4.1L8 11.4l-3.6 1.9.7-4.1-3-2.9 4.1-.6Z"/></svg></button></th>
-              <th scope="col"><button data-sort="name" data-text="name"></button></th>
+              <th scope="col" aria-sort="ascending"><button data-sort="name" data-text="name"></button></th>
               <th scope="col"><button data-sort="played" data-title="playedShort"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.75v3.5l2.25 1.4"/></svg></button></th>
               <th scope="col"><button data-sort="map" data-title="map"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m2.5 4.5 3.7-1.7 3.6 1.7 3.7-1.7v9l-3.7 1.7-3.6-1.7-3.7 1.7Zm3.7-1.7v9m3.6-7.3v9"/></svg><span data-text="map"></span></button></th>
-              <th scope="col" class="numeric" aria-sort="descending"><button data-sort="players" data-title="players"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.2" cy="5.2" r="2"/><path d="M2.3 12.6v-.9a2.6 2.6 0 0 1 2.6-2.6h2.6a2.6 2.6 0 0 1 2.6 2.6v.9Zm8-9.3a2 2 0 0 1 0 3.9m1 2.2a2.7 2.7 0 0 1 2.4 2.7v.5"/></svg></button></th>
+              <th scope="col" class="numeric"><button data-sort="players" data-title="players"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.2" cy="5.2" r="2"/><path d="M2.3 12.6v-.9a2.6 2.6 0 0 1 2.6-2.6h2.6a2.6 2.6 0 0 1 2.6 2.6v.9Zm8-9.3a2 2 0 0 1 0 3.9m1 2.2a2.7 2.7 0 0 1 2.4 2.7v.5"/></svg></button></th>
               <th scope="col" class="numeric"><button data-sort="modCount" data-title="mods"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m8 2.5 5.2 2.8v5.4L8 13.5l-5.2-2.8V5.3Zm-5.2 2.8L8 8.2l5.2-2.9M8 8.2v5.3M5.4 3.9l5.2 2.8"/></svg></button></th>
               <th scope="col" class="numeric"><button data-sort="ping" data-title="ping"><svg class="header-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 12.5v-2m3 2v-4m3 4v-6m3 6v-9"/></svg></button></th>
               <th scope="col"><span class="sr-only" data-text="actions"></span></th>
@@ -102,6 +107,7 @@
           <div class="mod-action-group">
             <button id="workshop-browse" data-text="openWorkshop"></button>
             <button id="mods-update-all" data-text="updateAllMods"></button>
+            <button id="mods-pause" data-text="workshopPause"></button>
           </div>
           <div class="mod-action-group" role="group" data-title="unsubscribe">
             <button id="mods-unsubscribe-picked" data-text="unsubscribePickedShort" data-title="unsubscribePicked"></button>
@@ -130,10 +136,11 @@
       <div class="crosshair-editor">
         <div id="crosshair-preview" class="crosshair-preview" aria-hidden="true"></div>
         <div class="crosshair-fields">
+          <label class="option-check"><input id="crosshair-show-in-game" type="checkbox" disabled><span data-text="crosshairShowInGame"></span></label>
           <label><span data-text="crosshairMode"></span><select id="crosshair-mode" aria-describedby="crosshair-mode-lock" disabled>
             <option value="overlay" data-text="crosshairModeOverlay"></option>
             <option value="reshade" data-text="crosshairModeReshade" disabled></option>
-            <option value="dll" data-text="crosshairModeDll"></option>
+            <option value="gamebar" data-text="crosshairModeGameBar"></option>
           </select></label>
           <p id="crosshair-mode-lock" class="muted" data-text="crosshairModeLocked" hidden></p>
           <label><span data-text="crosshairPreset"></span><select id="crosshair-preset">
@@ -141,7 +148,6 @@
             <option value="classic" data-text="crosshairClassic"></option>
             <option value="dot" data-text="crosshairDot"></option>
             <option value="circle" data-text="crosshairCircle"></option>
-            <option value="dayz" data-text="crosshairDayz"></option>
             <option value="chevron-big" data-text="crosshairChevronBig"></option>
             <option value="chevron-medium" data-text="crosshairChevronMedium"></option>
             <option value="chevron-small" data-text="crosshairChevronSmall"></option>
@@ -149,7 +155,28 @@
             <option value="tiny-cross" data-text="crosshairTiny"></option>
             <option value="tiny-cross-1" data-text="crosshairTinyThin"></option>
           </select></label>
-          <p id="crosshair-windowed-tip" class="muted" data-text="crosshairWindowedTip" hidden></p>
+          <div id="overlay-admin" class="crosshair-group" hidden>
+            <p id="overlay-admin-status" class="muted" role="status"></p>
+            <button type="button" id="overlay-admin-enable" data-text="overlayAdminEnable" hidden></button>
+          </div>
+          <details id="gamebar-setup" hidden>
+            <summary data-text="gameBarSetup"></summary>
+            <p id="gamebar-status" class="muted" role="status"></p>
+            <ul id="gamebar-checklist" class="muted" hidden>
+              <li id="gamebar-running"></li>
+              <li id="gamebar-pinned"></li>
+              <li id="gamebar-click-through"></li>
+            </ul>
+            <ol class="muted">
+              <li data-text="gameBarOpenStep"></li>
+              <li data-text="gameBarPinStep"></li>
+              <li data-text="gameBarClickStep"></li>
+            </ol>
+            <button type="button" id="gamebar-open" data-text="gameBarOpen"></button>
+            <button type="button" id="gamebar-install" data-text="gameBarInstallWidget" hidden></button>
+            <button type="button" id="gamebar-refresh" data-text="gameBarRefresh"></button>
+            <p id="gamebar-install-notice" class="muted" role="status" hidden></p>
+          </details>
           <label><span data-text="crosshairShape"></span><select data-crosshair="shape">
             <option value="cross" data-text="crosshairClassic"></option>
             <option value="dot" data-text="crosshairDot"></option>
@@ -184,10 +211,95 @@
           <label class="crosshair-range" data-crosshair-outline><span data-text="crosshairOutlineWidth"></span><input data-crosshair="outlineWidth" type="range" min=".25" max="4" step="0.25"><span data-crosshair-value="outlineWidth" aria-hidden="true"></span></label>
           <label data-crosshair-outline><span data-text="crosshairOutlineColor"></span><input data-crosshair="outlineColor" type="color"></label>
           </fieldset>
-          <button type="button" id="save-crosshair" class="primary" data-text="save" disabled></button>
           <p id="crosshair-status" role="status"></p>
         </div>
       </div>
+    </section>
+    <section id="killfeed-page" hidden>
+      <div class="killfeed-controls">
+        <h1 data-text="killfeedTab"></h1>
+        <button type="button" id="killfeed-streamkit" data-text="killfeedConnectDiscord"></button>
+        <p id="killfeed-status" class="muted" role="status"></p>
+        <label class="option-check"><input id="killfeed-enabled" type="checkbox" disabled><span data-text="killfeedEnabled"></span></label>
+        <details id="discord-picker" hidden open>
+          <summary class="discord-picker-title" data-text="channelPicker"></summary>
+          <div id="discord-servers"></div>
+        </details>
+        <label class="killfeed-mode"><span data-text="crosshairMode"></span>
+          <select id="killfeed-mode" disabled>
+            <option value="window" data-text="crosshairModeOverlay"></option>
+            <option value="gamebar" data-text="crosshairModeGameBar"></option>
+          </select>
+        </label>
+        <p id="killfeed-admin-status" class="muted" role="status"></p>
+        <button type="button" id="killfeed-admin-enable" data-text="overlayAdminEnable" hidden></button>
+        <div id="killfeed-gamebar-controls" hidden>
+          <p id="killfeed-gamebar-status" class="muted" role="status"></p>
+          <div class="killfeed-actions">
+            <button type="button" id="killfeed-open-gamebar" data-text="killfeedOpenGameBar" disabled></button>
+            <button type="button" id="killfeed-gamebar-install" data-text="gameBarInstallWidget" hidden></button>
+            <button type="button" id="killfeed-gamebar-refresh" data-text="gameBarRefresh"></button>
+          </div>
+          <p id="killfeed-gamebar-install-notice" class="muted" role="status" hidden></p>
+          <p class="muted" data-text="killfeedGameBarHint"></p>
+        </div>
+        <div class="threads-row binding-row">
+          <label for="killfeed-shortcut" data-text="scrollKey"></label>
+          <div class="binding-field">
+            <input id="killfeed-shortcut" class="hotkey-input" type="text" readonly disabled>
+            <button type="button" class="clear-field" id="killfeed-clear-shortcut" data-title="killfeedClearShortcut" disabled></button>
+          </div>
+        </div>
+        <p id="killfeed-settings-status" role="status"></p>
+        <form id="killfeed-source" novalidate>
+          <label for="killfeed-link" data-text="killfeedLink"></label>
+          <div class="killfeed-link-field">
+            <input id="killfeed-link" type="url" placeholder="https://discord.com/channels/…" maxlength="2048" autocomplete="off" spellcheck="false" disabled>
+            <button type="button" id="killfeed-clear-link" class="clear-field" data-title="killfeedClear" hidden></button>
+          </div>
+          <p id="killfeed-channel-name" class="muted" hidden></p>
+          <p id="killfeed-link-status" class="muted" role="status" hidden></p>
+        </form>
+        <label class="killfeed-opacity">
+          <span data-text="killfeedBackground"></span>
+          <output id="killfeed-opacity-value" for="killfeed-opacity"></output>
+          <input id="killfeed-opacity" type="range" min="0" max="100" disabled>
+        </label>
+        <label class="killfeed-opacity">
+          <span data-text="killfeedTextScale"></span>
+          <output id="killfeed-text-scale-value" for="killfeed-text-scale"></output>
+          <input id="killfeed-text-scale" type="range" min="100" max="180" step="5" disabled>
+        </label>
+      </div>
+      <section class="killfeed-editor" aria-labelledby="killfeed-editor-title">
+        <h2 id="killfeed-editor-title" data-text="killfeedEditor"></h2>
+        <p class="muted" data-text="killfeedEditorHint"></p>
+        <div id="killfeed-viewport">
+        <div id="killfeed-screen">
+          <img class="killfeed-hud" src="killfeed-hud.svg" alt="" draggable="false">
+          <div id="killfeed-box">
+            <div class="Chat_chatContainer__preview" id="killfeed-preview">
+              <strong class="Chat_channelName__preview"><span class="Chat_poundSign__preview">#</span> killfeed-plus-chernarus-3pp№1</strong>
+              <ul class="Chat_messages__preview" id="killfeed-preview-list">
+                <li class="Chat_message__preview fdzl-killfeed-with-avatar">
+                  <img class="fdzl-killfeed-avatar" src="discord-default-avatar.png" width="24" height="24" alt="" referrerpolicy="no-referrer">
+                  <span class="Chat_username__preview"><span class="fdzl-killfeed-author">Chernarus PLUS | 3pp #1</span><span class="fdzl-killfeed-bot" data-text="killfeedPreviewBot"></span></span>
+                  <time class="Chat_timestamp__preview" datetime="13:39">13:39</time>
+                  <span class="Chat_messageText__preview fdzl-killfeed-card"><span class="fdzl-card-line"><b>⚔︎ Chernarus PLUS | 3pp No1 ⚔︎</b></span><span class="fdzl-card-line"><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f464.svg" alt="👤"> <b>Survivor</b> kill player <img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f480.svg" alt="💀"> <b>Survivor</b></span><span class="fdzl-card-line"><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f52b.svg" alt="🔫"> | <b>Weapon:</b> M4-A1</span><span class="fdzl-card-line"><img class="Chat_emoji__preview" src="../node_modules/@twemoji/svg/1f4cf.svg" alt="📏"> | <b>Distance:</b> 13 m</span><span class="fdzl-killfeed-footer">Midnight.log • <span data-text="killfeedPreviewTime"></span></span></span>
+                </li>
+              </ul>
+            </div>
+            <button type="button" class="killfeed-move" data-title="killfeedMove" disabled></button>
+          </div>
+        </div>
+        </div>
+        <div id="killfeed-geometry">
+          <label><span data-text="killfeedLeft"></span><input name="x" type="number" min="0" max="100" disabled></label>
+          <label><span data-text="killfeedTop"></span><input name="y" type="number" min="0" max="100" disabled></label>
+          <label><span data-text="killfeedWidth"></span><input name="width" type="number" min="15" max="100" disabled></label>
+          <label><span data-text="killfeedHeight"></span><input name="height" type="number" min="10" max="100" disabled></label>
+        </div>
+      </section>
     </section>
   </main>
   <footer class="launch-bar">
@@ -204,7 +316,6 @@
         </div>
       </details>
     </div>
-    <button type="button" id="cancel-join" data-text="cancel" hidden></button>
     <details id="picked-mods" class="launch-disclosure" name="launch-popover">
       <summary id="picked-mod-count"><svg class="disclosure-arrow" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg><span id="picked-mod-label"></span></summary>
       <div class="launch-popover">
@@ -218,6 +329,9 @@
   <dialog id="pixel-editor" aria-labelledby="pixel-editor-title">
     <div class="dialog-head"><h2 id="pixel-editor-title" data-text="pixelEditor"></h2><button type="button" data-close="pixel-editor" data-text="cancel"></button></div>
     <div class="pixel-tools" role="group" aria-labelledby="pixel-editor-title">
+      <button type="button" class="pixel-layer-icon" data-pixel-tool="move" data-title="pixelMove">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg>
+      </button>
       <button type="button" class="pixel-layer-icon" data-pixel-tool="brush" data-title="pixelBrush">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 9 5.5-6a1.4 1.4 0 0 1 2 2L8 11m-2-2c-2 0-2.5 1.4-2.5 2.5 0 1-.6 1.6-1 2H5a2.8 2.8 0 0 0 3-2.5Z"/></svg>
       </button>
@@ -270,7 +384,7 @@
         <div><dt data-text="map"></dt><dd id="server-map"></dd></div>
       </dl>
       <div class="connect">
-        <label id="password-field" hidden><span data-text="serverPassword"></span><input id="password" type="password" maxlength="128"></label>
+        <p id="password-field" class="muted" data-text="passwordInGame" hidden></p>
         <button id="download" data-text="installMods" hidden></button>
         <button id="join-required" class="primary" data-text="installAndJoin" disabled></button>
         <button id="join" data-text="joinPicked" disabled></button>
@@ -286,8 +400,7 @@
   <dialog id="updates-dialog" class="drawer" aria-labelledby="updates-title">
     <div class="dialog-head"><button type="button" data-close="updates-dialog" data-title="close"><span class="icon" data-icon="back" aria-hidden="true"></span></button><h2 id="updates-title" data-text="updates"></h2></div>
     <div class="update-actions">
-      <button type="button" id="check-updates" class="primary" data-text="checkUpdates"></button>
-      <button type="button" id="download-update" data-text="downloadUpdate" hidden></button>
+      <button type="button" id="download-update" class="primary" data-text="downloadUpdate" disabled></button>
       <button type="button" id="open-releases" data-text="releasePage"></button>
     </div>
     <p id="update-status" role="status"></p>
@@ -301,6 +414,7 @@
         <label><span data-text="port"></span><input id="direct-port" type="number" min="1" max="65535" value="2302" required></label>
       </div>
       <label><span data-text="serverPassword"></span><input id="direct-password" type="password" maxlength="128"></label>
+      <label class="direct-favorite"><input id="direct-favorite" type="checkbox"><span data-text="addFavorite"></span></label>
       <p id="direct-status" role="alert"></p>
       <button type="submit" class="primary" value="required" data-text="join"></button>
       <button type="submit" value="picked" data-text="launchPicked"></button>
@@ -350,11 +464,31 @@
           <label><input id="profile-lean" type="checkbox" disabled><span data-text="leanWhileRunning"></span></label>
           <label><input id="profile-mouse" type="checkbox" disabled><span data-text="disableMouseSmoothing"></span></label>
           <label><input id="crosshair-enabled" type="checkbox"><span data-text="crosshairEnabled"></span></label>
+          <label class="killfeed-setting"><input id="killfeed-settings-enabled" type="checkbox" disabled><span data-text="killfeedEnableSetting"></span></label>
         </div>
-        <label class="threads-row"><span data-text="reshadeHotkey"></span>
-          <input id="reshade-hotkey" class="hotkey-input" type="text" readonly data-placeholder="pressHotkey">
-        </label>
+        <div class="threads-row binding-row">
+          <label for="reshade-hotkey" data-text="reshadeHotkey"></label>
+          <div class="binding-field">
+            <input id="reshade-hotkey" class="hotkey-input" type="text" readonly>
+            <button type="button" class="clear-field" id="reshade-clear" data-title="killfeedClearShortcut" disabled></button>
+          </div>
+        </div>
         <p id="profile-controls-status" aria-live="polite"></p>
+        <div class="threads-row nvidia-row">
+          <label for="nvidia-latency" data-text="nvidiaLatency"></label>
+          <select id="nvidia-latency" disabled>
+            <option value="0" data-text="nvidiaOff"></option>
+            <option value="1" data-text="nvidiaOn"></option>
+            <option value="2" data-text="nvidiaUltra"></option>
+          </select>
+        </div>
+        <div class="threads-row nvidia-row">
+          <label for="nvidia-smooth" data-text="nvidiaSmooth"></label>
+          <select id="nvidia-smooth" disabled>
+            <option value="0" data-text="nvidiaOff"></option>
+            <option value="1" data-text="nvidiaOn"></option>
+          </select>
+        </div>
         <div class="video-settings">
           <label class="option-check"><input id="video-enabled" type="checkbox"><span data-text="overrideVideo"></span></label>
           <fieldset id="video-fields" disabled>

@@ -10627,3 +10627,4 @@ const emojiShortcodes = {
   "zw": "🇿🇼",
   "zzz": "💤",
 };
+if (typeof module !== 'undefined') module.exports = emojiShortcodes;

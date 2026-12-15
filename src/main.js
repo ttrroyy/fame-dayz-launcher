@@ -1,29 +1,32 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell, Tray } = require('electron');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   return;
 }
 
-const { spawn, execFile } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { mkdir, readdir, readFile, rename, writeFile, stat } = require('node:fs/promises');
 const { setTimeout: sleep } = require('node:timers/promises');
 const path = require('node:path');
 const { userInfo } = require('node:os');
 const desktop = require('./desktop');
+const gameBar = require('./gamebar');
+const createKillfeed = require('./killfeed');
 const { prepareGameVideo } = require('./dayz-video');
 const { viewport: overlaySize, normalize: normalizeCrosshair, fromStored: storedCrosshair,
   legacyGeometry, availableDesign } = require('./crosshair');
-const { crosshairSession, changeCrosshairSession, overlayDesign } = require('./crosshair-session');
+const { crosshairSession, overlayDesign, replaceCrosshairFile } = require('./crosshair-session');
 const { readProfiles, profileState, saveProfileControls } = require('./dayz-profile');
 const Steam = require('./steam');
 const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = require('./install');
-const { dayzIsRunning, dayzGamePid, stopDayz } = require('./game-process');
+const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
-const { reshadeCrosshairPath, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
-const { readDll, isReshadeDll, moveReshadeDll, writeDllCrosshair, removeDllCrosshair, writeDllJson } = require('./crosshair-dll');
+const { shaderIsEnabled, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
+const { readDll, isReshadeDll, moveReshadeDll, hasLegacyCrosshair, removeLegacyCrosshair } = require('./reshade-dll');
 const restoreShaders = require('./shaders-repair');
+const nvidia = require('./nvidia-profile').createProfile();
 const { readHotkey, writeHotkey } = require('./reshade-hotkey');
 const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
 const { readReference } = require('./reference');
@@ -50,11 +53,20 @@ let pendingCrosshairFiles = false;
 let pendingReshadeFix = false;
 let overlay;
 let overlayTimer;
+let gameBarTimer;
+let gameBarUpdating = false;
+let gameBarDirty = false;
+let overlayReady = false;
+let overlayRaisedAt = 0;
+let overlayRetryAt = 0;
+let exclusiveNoticePid;
 let displayRestore;
+let restoreCfg;
 let gameTimer;
 let gameSpawn;
 let pingAvailabilityTimer;
 let automaticPing;
+let visiblePing;
 let stopGameJob;
 let stopGeneration = 0;
 let crosshairDllWork = Promise.resolve();
@@ -110,24 +122,35 @@ async function resolveDirect(address) {
   return id;
 }
 
-function verifyServer(server) {
-  if (!verification.has(server.id)) {
+function verifyServer(server, signal, requests = verification) {
+  if (!requests.has(server.id)) {
     const task = (async () => {
-      const direct = await pingServer(server);
+      const direct = await pingServer(server, 3, signal);
       if (direct && direct.official === server.official && filterCatalog([direct]).length) return direct;
+      if (signal?.aborted) return null;
       if (steam) {
-        const reply = await steam.ping(server, false);
+        const reply = await steam.ping(server, false, signal).catch(() => null);
         if (reply) return reply;
       }
       return direct;
     })().then(latest => {
-      if (!latest || !catalog.has(server.id) && !directServers.has(server.id)) throw new Error('Сервер не ответил на запрос.');
+      if (signal?.aborted) return server;
+      if (!catalog.has(server.id) && !directServers.has(server.id)) throw new Error('Сервер не ответил на запрос.');
+      if (!latest) {
+        const offline = offlineServer(server);
+        if (catalog.has(server.id)) catalog.set(server.id, offline);
+        else directServers.set(server.id, offline);
+        const { workshopMods: _mods, ...details } = offline;
+        return details;
+      }
       if (!filterCatalog([latest]).length || server.official !== latest.official) {
         throw new Error('Сервер прислал недействительные данные.');
       }
       const sameTitle = titleKey(server) === titleKey(latest);
+      if (server.offline || !sameTitle) modRequests.delete(latest.id + '/' + latest.queryPort);
+      const workshopMods = sameTitle && latest.modded ? server.workshopMods : undefined;
       const merged = withCountry({
-        ...latest,
+        ...latest, workshopMods,
         modCount: latest.modded ? (sameTitle ? server.modCount : undefined) : 0,
         modNames: latest.modded && sameTitle ? server.modNames : [],
       });
@@ -135,16 +158,18 @@ function verifyServer(server) {
         verified.set(merged.id, merged);
         catalog.set(merged.id, merged);
       } else directServers.set(merged.id, merged);
-      return merged;
-    }).finally(() => { verification.delete(server.id); });
-    verification.set(server.id, task);
+      const { workshopMods: _mods, ...details } = merged;
+      return details;
+    }).finally(() => { requests.delete(server.id); });
+    requests.set(server.id, task);
   }
-  return verification.get(server.id);
+  return requests.get(server.id);
 }
 
 async function getLiveServer(id) {
   const server = getServer(id);
-  return server.provisional || server.offline ? verifyServer(server) : server;
+  if (server.provisional || server.offline) await verifyServer(server);
+  return getServer(id);
 }
 
 function withCountry(row) {
@@ -152,16 +177,17 @@ function withCountry(row) {
 }
 
 function cachedMods(server) {
+  const saved = remembered.get(server.id);
+  if (saved?.mods.length && titleKey(saved.server) === titleKey(server)) return saved.mods;
   const reference = referenceById.get(server.id);
   if (reference?.workshopMods?.length && titleKey(reference) === titleKey(server)) return reference.workshopMods;
-  const saved = remembered.get(server.id);
-  return saved && titleKey(saved.server) === titleKey(server) ? saved.mods : undefined;
+  return server.workshopMods?.length ? server.workshopMods : undefined;
 }
 
 function getMods(server) {
   const cached = cachedMods(server);
-  if (!server.modded) return Promise.resolve(cached || []);
   if ((server.provisional || server.offline) && cached) return Promise.resolve(cached);
+  if (!server.modded) return Promise.resolve([]);
   const key = server.id + "/" + server.queryPort;
   if (!modRequests.has(key)) {
     const pending = Promise.resolve().then(() => getSteam().rules(server)).catch(error => {
@@ -195,12 +221,31 @@ function rememberServer(server, mods) {
   }).catch(() => {});
 }
 
-function selectCatalog(rows) {
-  const result = new Map(rows.map(row => [row.id, withCountry(row)]));
-  for (const { server } of remembered.values()) {
-    if (!result.has(server.id)) result.set(server.id, withCountry({
-      ...server, offline: true, players: 0, queue: 0, ping: null,
-    }));
+function offlineServer(server) {
+  return { ...server, offline: true, players: 0, queue: 0, ping: null, pingSource: undefined };
+}
+
+function selectCatalog(rows, retainMissing = false) {
+  const result = new Map(rows.map(row => {
+    const reference = referenceById.get(row.id);
+    const mods = row.modded && reference?.workshopMods?.length && titleKey(reference) === titleKey(row)
+      ? reference.workshopMods : row.workshopMods;
+    return [row.id, withCountry({ ...row, workshopMods: mods })];
+  }));
+  if (retainMissing) {
+    for (const server of catalog.values()) {
+      const current = result.get(server.id);
+      if (!current) result.set(server.id, offlineServer(server));
+      else if (current.modded && !current.workshopMods?.length && server.workshopMods?.length &&
+          titleKey(current) === titleKey(server)) current.workshopMods = server.workshopMods;
+    }
+  }
+  for (const { server, mods } of remembered.values()) {
+    const row = result.get(server.id);
+    if (!row) result.set(server.id, withCountry(offlineServer(server)));
+    else if (row.provisional && titleKey(row) === titleKey(server) && !row.workshopMods?.length && mods.length) {
+      result.set(server.id, { ...row, modded: true, modCount: mods.length, modNames: mods.slice(0, 6).map(mod => mod.name) });
+    }
   }
   catalog = result;
   return [...result.values()].map(({ workshopMods, mods, ...row }) => row);
@@ -273,8 +318,9 @@ function queueCrosshairSettings(action) {
 }
 
 function restoreCrosshairDll() {
-  return queueCrosshairDll(() => removeDllCrosshair(directory, crosshairResources(), launchOptions.reshadeFix))
-    .catch(error => {
+  return queueCrosshairDll(async () => {
+    await removeLegacyCrosshair(directory);
+  }).catch(error => {
       console.warn('FDZL ReShade:', error.message);
       launchProgress('reshadeRestoreFailed', error.message);
     });
@@ -300,7 +346,6 @@ async function applyReshadeFix(enabled, signal) {
     const backup = await readDll(path.join(gameDirectory, 'fdzl-reshade-backup.dll'));
     if (backup) return;
     const [d3dBytes, dxgiBytes] = await Promise.all([readDll(d3d), readDll(dxgi)]);
-    // Hook lives in d3d11.dll: ON → park ReShade in dxgi.dll, OFF → restore ReShade to d3d11.dll
     const original = enabled ? d3dBytes : dxgiBytes;
     if (!isReshadeDll(original)) return;
     const target = enabled ? dxgi : d3d;
@@ -315,23 +360,17 @@ function shaderGeometry(design) {
 }
 
 async function writeSelectedShader(design, enabled) {
-  if (design.mode === 'reshade') await writeReshadeCrosshair(directory, shaderGeometry(design), enabled);
+  if (launchOptions.reshadeFix) {
+    await writeReshadeCrosshair(directory, shaderGeometry(design), enabled && design.mode === 'reshade');
+  }
   else await removeReshadeCrosshair(directory);
 }
 
 async function readGameCrosshair(previous) {
   if (!directory) return previous;
   try {
-    const [loaded, bundled] = await Promise.all([
-      readDll(path.join(directory, 'fdzl_crosshair.dll')),
-      readDll(path.join(crosshairResources(), 'fix', 'fdzl_crosshair.dll')),
-    ]);
-    if (bundled && loaded?.equals(bundled)) return { native: 'dll', overlay: null };
-    const shader = reshadeCrosshairPath(directory);
-    if (await stat(shader).then(info => info.isFile(), error => {
-      if (error.code !== 'ENOENT') throw error;
-      return false;
-    })) return { native: 'reshade', overlay: null };
+    if (await hasLegacyCrosshair(directory)) return { native: 'unknown', overlay: null };
+    if (await shaderIsEnabled(directory)) return { native: 'reshade', overlay: null };
     return previous;
   } catch {
     return { native: 'unknown', overlay: null };
@@ -359,18 +398,18 @@ async function updateCrosshairSession(previous, fixChanged = false) {
     const enabled = launchOptions.crosshairEnabled;
     const live = !launched && !stopGameJob && await dayzIsRunning().catch(() => false);
     let notice = pendingCrosshairFiles ? 'crosshairDeferred' : '';
+    let updated = active.native === null && desired.native === null;
     try {
-      if (directory && live && !fixChanged && active.native === 'dll' && crosshair.mode === 'dll') {
-        await writeDllJson(directory, legacyGeometry(crosshair), { enabled });
-        notice = '';
-      } else if (directory && live && !fixChanged && active.native === 'reshade' && (!enabled || desired.native === 'reshade')) {
-        await updateReshadeCrosshair(directory, shaderGeometry(crosshair), enabled);
+      if (directory && live && !fixChanged && (active.native === 'reshade' ||
+          active.native !== 'unknown' && crosshair.mode === 'reshade' && !pendingReshadeFix)) {
+        await updateReshadeCrosshair(directory, shaderGeometry(crosshair), enabled && crosshair.mode === 'reshade');
         notice = 'crosshairReloadReshade';
+        updated = true;
       }
     } catch (error) {
       launchProgress('reshadeRestoreFailed', error.message);
     }
-    gameCrosshair = changeCrosshairSession(active, desired, enabled);
+    gameCrosshair = updated ? desired : active;
     if (!gameTimer) monitorGame(undefined, false);
     configureOverlay();
     redrawOverlay();
@@ -390,6 +429,19 @@ async function updateCrosshairSession(previous, fixChanged = false) {
 
 function launchProgress(stage, detail) {
   if (window && !window.isDestroyed()) window.webContents.send('launch-progress', stage, detail);
+}
+
+async function setCrosshairDesign(design, crosshairFile) {
+  if (JSON.stringify(design) === JSON.stringify(crosshair)) return { design: crosshair, notice: '' };
+  // The render mode (type) cannot change while DayZ runs; only switch or disable the configured crosshair.
+  if (design.mode !== crosshair.mode && await gameFilesInUse()) {
+    throw new Error(strings.crosshairModeLocked[language]);
+  }
+  const previous = crosshairSession(crosshair, launchOptions.crosshairEnabled);
+  await mkdir(path.dirname(crosshairFile), { recursive: true });
+  await replaceCrosshairFile(crosshairFile, JSON.stringify(design));
+  crosshair = design;
+  return { design, notice: await updateCrosshairSession(previous) };
 }
 
 async function launchGame(prepare, password) {
@@ -415,7 +467,7 @@ async function launchGame(prepare, password) {
 
 async function startGame(server, modIds, password, signal) {
   if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
-  if (typeof password !== 'string' || password.length > 128 || server?.password && !password) {
+  if (typeof password !== 'string' || password.length > 128) {
     throw new Error('Введите пароль сервера.');
   }
   launchProgress('checkingLaunchMods');
@@ -438,22 +490,18 @@ async function startGame(server, modIds, password, signal) {
   if (await dayzIsRunning()) throw new Error('DayZ уже запущена.');
   if (await dayzIsRunning(true)) throw new Error('DayZ уже запускается.');
   signal.throwIfAborted();
-  // ── Hudsight-style: clean folder → crosshair → spawn DayZ_BE.exe ──
   const crosshairEnabled = launchOptions.crosshairEnabled;
-  const useDll = crosshairEnabled && crosshair.mode === 'dll';
-  const useReshade = crosshairEnabled && crosshair.mode === 'reshade';
 
   gameCrosshair = crosshairSession(crosshair, crosshairEnabled);
   configureOverlay();
   redrawOverlay();
 
-  // 1. Clean up leftover DLLs / json from previous sessions
   launchProgress('checkingReshadeFiles');
-  await queueCrosshairDll(() => removeDllCrosshair(directory, crosshairResources(), launchOptions.reshadeFix));
-  if (!useReshade) await removeReshadeCrosshair(directory).catch(() => {});
+  await queueCrosshairDll(async () => {
+    await removeLegacyCrosshair(directory);
+  });
   signal.throwIfAborted();
 
-  // 2. Optional: ReShade fix (rename d3d11↔dxgi + shaders)
   if (launchOptions.reshadeFix) {
     launchProgress('reshadeFixing');
     await applyReshadeFix(true, signal);
@@ -461,31 +509,42 @@ async function startGame(server, modIds, password, signal) {
   }
   signal.throwIfAborted();
 
-  // 3. Set up crosshair if enabled
-  if (useDll) {
-    launchProgress('preparingD3dCrosshair');
-    await queueCrosshairDll(() => writeDllCrosshair(directory, legacyGeometry(crosshair),
-      crosshairResources(), launchOptions.reshadeFix));
-  } else if (useReshade) {
-    await writeReshadeCrosshair(directory, shaderGeometry(crosshair), true)
-      .catch(error => launchProgress('reshadeRestoreFailed', error.message));
-  }
+  await writeSelectedShader(crosshair, crosshairEnabled)
+    .catch(error => launchProgress('reshadeRestoreFailed', error.message));
   signal.throwIfAborted();
 
-  // 4. Launch: spawn DayZ_BE.exe, wait for DayZ_x64.exe
+  if (launchOptions.repairBattleye) {
+    launchProgress('repairingBattleye');
+    await restoreBattleye(directory, path.join(crosshairResources(), 'fix', 'BattlEye.zip'),
+      signal, async () => { if (await dayzIsRunning(true)) throw new Error('DayZ уже запускается.'); });
+    launchProgress('battleyeRestored');
+    signal.throwIfAborted();
+  }
+
+  nvidia.restore(launchOptions.nvidia);
+  const video = launchOptions.video;
+  let windowMode;
   try {
+    if (video?.enabled) {
+      launchProgress('preparingGameVideo');
+      const mode = desktop.resolveMode(video.size);
+      restoreCfg = await prepareGameVideo(
+        path.join(app.getPath('documents'), 'DayZ', 'DayZ.cfg'), video.output, mode);
+      signal.throwIfAborted();
+      if (video.output === 'windowed') {
+        displayRestore = desktop.switchMode(mode);
+        windowMode = mode;
+      }
+    }
+    signal.throwIfAborted();
     await openGame(server, modPaths, password, signal);
     signal.throwIfAborted();
-    // 5. Inject crosshair DLL (Hudsight-style)
-    if (useDll) {
-      launchProgress('injectingCrosshair');
-      await injectCrosshair(signal);
-    }
     launchProgress('dayzStarted');
-    monitorGame();
+    monitorGame(windowMode);
     if (launchOptions.trayOnLaunch && !window.isDestroyed()) hideInTray();
   } catch (error) {
     restoreDisplay();
+    await restoreCfgFile();
     throw error;
   }
 }
@@ -502,26 +561,6 @@ async function spawnGame(executable, args) {
     });
     child.unref();
   }
-}
-
-async function injectCrosshair(signal) {
-  const injector = path.join(directory, 'fdzl_inject.exe');
-  const dll = path.join(directory, 'fdzl_crosshair.dll');
-  let pid;
-  const startedAt = Date.now();
-  for (;;) {
-    signal.throwIfAborted();
-    pid = dayzGamePid();
-    if (pid) break;
-    if (Date.now() - startedAt > 15000) throw new Error('Не удалось найти PID DayZ_x64.exe.');
-    await sleep(250, undefined, { signal });
-  }
-  await new Promise((resolve, reject) => {
-    execFile(injector, [String(pid), dll], { timeout: 10000, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) reject(new Error('Инжекция прицела: ' + (stderr || error.message).trim()));
-      else resolve(stdout);
-    });
-  });
 }
 
 async function openGame(server, modPaths, password, signal) {
@@ -562,6 +601,12 @@ function restoreDisplay() {
   restore?.();
 }
 
+async function restoreCfgFile() {
+  const restore = restoreCfg;
+  restoreCfg = undefined;
+  await restore?.();
+}
+
 function stopGame() {
   if (!directory) throw new Error('Укажите папку DayZ в настройках и запустите Steam.');
   if (stopGameJob) return stopGameJob;
@@ -574,6 +619,7 @@ function stopGame() {
     await pendingSpawn?.catch(() => {});
     const stopped = await stopDayz(directory, launching);
     restoreDisplay();
+    await restoreCfgFile();
     if (!gameTimer) monitorGame(undefined, false);
     return stopped;
   })().finally(() => { stopGameJob = undefined; });
@@ -596,6 +642,7 @@ function monitorGame(windowMode, reportExit = true) {
           return;
         }
         restoreDisplay();
+        await restoreCfgFile();
         gameCrosshair = undefined;
         configureOverlay();
         redrawOverlay();
@@ -616,13 +663,15 @@ function monitorGame(windowMode, reportExit = true) {
 }
 
 function syncOverlay() {
-  const center = !window.isDestroyed() && overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair) && desktop.dayzCenter();
+  const center = window && !window.isDestroyed() &&
+    overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair) && desktop.dayzCenter();
   if (!center) {
     if (overlay?.isVisible()) overlay.hide();
     return;
   }
-  const point = screen.screenToDipPoint(center);
   if (!overlay) {
+    if (Date.now() < overlayRetryAt) return;
+    overlayReady = false;
     overlay = new BrowserWindow({
       width: overlaySize, height: overlaySize, frame: false, transparent: true, focusable: false, show: false,
       skipTaskbar: true, resizable: false, movable: false, fullscreenable: false, hasShadow: false,
@@ -634,30 +683,81 @@ function syncOverlay() {
     overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     overlay.webContents.on('will-navigate', event => event.preventDefault());
     const current = overlay;
+    const discard = () => {
+      if (current !== overlay) return;
+      overlay = undefined;
+      overlayReady = false;
+      overlayRetryAt = Date.now() + 1000;
+      if (!current.isDestroyed()) current.destroy();
+    };
+    current.webContents.once('render-process-gone', discard);
+    current.once('closed', discard);
     current.loadFile(path.join(__dirname, 'overlay.html')).then(() => {
-      if (current === overlay) redrawOverlay();
-    }).catch(error => console.warn('FDZL overlay:', error.message));
+      if (current !== overlay) return;
+      overlayReady = true;
+      redrawOverlay();
+      syncOverlay();
+    }).catch(error => {
+      console.warn('FDZL overlay:', error.message);
+      discard();
+    });
   }
-  const x = Math.round(point.x) - overlaySize / 2;
-  const y = Math.round(point.y) - overlaySize / 2;
-  const bounds = overlay.getBounds();
-  if (bounds.x !== x || bounds.y !== y) overlay.setPosition(x, y);
-  if (!overlay.isVisible() && !overlay.webContents.isLoading()) overlay.showInactive();
+  if (!overlayReady) return;
+  const show = !overlay.isVisible();
+  const now = Date.now();
+  const raise = show || now - overlayRaisedAt >= 1000;
+  if (raise && !launched && exclusiveNoticePid !== center.pid && desktop.exclusiveDirect3D()) {
+    exclusiveNoticePid = center.pid;
+    launchProgress('crosshairExclusiveFullscreen');
+  }
+  if (!desktop.positionOverlay(overlay.getNativeWindowHandle(), center, raise)) return;
+  if (raise) overlayRaisedAt = now;
+  if (overlay.getOpacity() !== 1) overlay.setOpacity(1);
+  if (show) overlay.showInactive();
 }
 
 function redrawOverlay() {
   const design = overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair);
-  if (!overlay || overlay.webContents.isLoading()) return;
+  if (!overlay || !overlayReady) return;
   overlay.webContents.send('overlay-design', design);
 }
 
 function configureOverlay() {
-  clearInterval(overlayTimer);
+  const gameBarEnabled = launchOptions.crosshairEnabled;
+  const gameBarWasEnabled = Boolean(gameBarTimer);
+  if (gameBarEnabled) gameBarTimer ??= setInterval(syncGameBar, 750);
+  else {
+    clearInterval(gameBarTimer);
+    gameBarTimer = undefined;
+  }
+  if (gameBarEnabled || gameBarWasEnabled) syncGameBar();
   if (overlayDesign(crosshair, launchOptions.crosshairEnabled, gameCrosshair)) {
-    overlayTimer = setInterval(syncOverlay, 150);
+    overlayTimer ??= setInterval(syncOverlay, 50);
+    syncOverlay();
   } else {
-    overlay?.destroy();
+    clearInterval(overlayTimer);
+    overlayTimer = undefined;
+    exclusiveNoticePid = undefined;
+    const current = overlay;
     overlay = undefined;
+    current?.destroy();
+  }
+}
+
+async function syncGameBar() {
+  gameBarDirty = true;
+  if (gameBarUpdating) return;
+  gameBarUpdating = true;
+  try {
+    do {
+      gameBarDirty = false;
+      const design = gameBarTimer ? crosshair : null;
+      await gameBar.update(design, Boolean(design?.mode === 'gamebar' && !gameCrosshair?.native && desktop.dayzCenter()));
+    } while (gameBarDirty);
+  } catch (error) {
+    console.warn('FDZL Game Bar:', error.message);
+  } finally {
+    gameBarUpdating = false;
   }
 }
 
@@ -674,6 +774,11 @@ function showWindow() {
 
 function canAutomaticallyPing() {
   return window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && !launched && !stopGameJob;
+}
+
+function cancelVisiblePings() {
+  visiblePing?.controller.abort();
+  visiblePing = undefined;
 }
 
 function pauseAutomaticPing() {
@@ -702,7 +807,7 @@ function updateTrayMenu() {
 
 function hideInTray() {
   if (!tray) {
-    tray = new Tray(nativeImage.createFromBuffer(readFileSync(path.join(__dirname, 'fdzl.png'))));
+    tray = new Tray(nativeImage.createFromBuffer(readFileSync(path.join(__dirname, 'fdzl-tray.png'))));
     tray.setToolTip('FDZL');
     tray.on('click', showWindow);
     updateTrayMenu();
@@ -725,7 +830,16 @@ async function requestExit() {
       });
       if (response !== 1) return;
     }
+    const running = !launched && !stopGameJob && await dayzIsRunning().catch(() => false);
+    if (running) {
+      // Leave the running game and its display mode untouched; just close the launcher.
+      allowClose = true;
+      window.close();
+      return;
+    }
     if (wasLaunching || launched || stopGameJob) await stopGame();
+    restoreDisplay();
+    await restoreCfgFile();
     allowClose = true;
     window.close();
   } catch (error) {
@@ -750,19 +864,30 @@ function handle(channel, fn) {
 
 app.on('second-instance', showWindow);
 
+// Relaunch the launcher elevated so the overlay window inherits a high integrity
+// level and can sit on top of DayZ even when the game runs as administrator.
+async function elevateLauncher() {
+  app.releaseSingleInstanceLock();
+  try {
+    await launchElevated(process.execPath, process.argv.slice(1), process.cwd(), () => {});
+    return true;
+  } catch {
+    app.requestSingleInstanceLock();
+    return false;
+  }
+}
+
 app.whenReady().then(async () => {
   const saved = await readFile(configPath(), 'utf8').then(JSON.parse).catch(() => ({}));
   if (saved?.launchOptions?.launcherAdmin === true && !desktop.isAdmin()) {
-    app.releaseSingleInstanceLock();
-    try {
-      await launchElevated(process.execPath, process.argv.slice(1), process.cwd(), () => {});
+    if (await elevateLauncher()) {
+      allowClose = true;
       app.quit();
       return;
-    } catch {
-      if (!app.requestSingleInstanceLock()) {
-        app.quit();
-        return;
-      }
+    }
+    if (!app.hasSingleInstanceLock()) {
+      app.quit();
+      return;
     }
   }
   const crosshairFile = path.join(app.getPath('userData'), 'fdzl-crosshair.json');
@@ -777,6 +902,7 @@ app.whenReady().then(async () => {
   const savedProfile = savedLaunchOptions.profile;
   launchOptions = { splash: true, threads: 8, ...savedLaunchOptions,
     profile: typeof savedProfile === 'string' && savedProfile.trim() || 'Survivor' };
+  nvidia.restore(launchOptions.nvidia);
   crosshair = availableDesign(crosshair, launchOptions.reshadeFix);
   directory = await validInstall(saved?.directory) ? normalizeInstallPath(saved.directory) : await findDayz();
   window = new BrowserWindow({
@@ -790,6 +916,16 @@ app.whenReady().then(async () => {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', event => event.preventDefault());
+  const killfeed = createKillfeed(path.join(app.getPath('userData'), 'fdzl-killfeed.json'), desktop.killfeedGame, value => {
+    if (!window.isDestroyed()) window.webContents.send('killfeed-state', value);
+  }, window, () => ['ru', 'en', 'uk'][language], desktop);
+  handle('killfeed-state', killfeed.state);
+  handle('killfeed-save', killfeed.save);
+  handle('killfeed-setup', killfeed.openSetup);
+  handle('killfeed-channels', killfeed.listChannels);
+  handle('killfeed-gamebar-open', killfeed.openGameBar);
+  window.once('closed', killfeed.stop);
+  await killfeed.start();
   const reportWindowState = () => {
     if (!window.isDestroyed()) window.webContents.send('window-maximized', window.isMaximized());
   };
@@ -798,22 +934,28 @@ app.whenReady().then(async () => {
   window.on('show', syncAutomaticPing);
   window.on('restore', syncAutomaticPing);
   window.on('hide', pauseAutomaticPing);
+  window.on('hide', cancelVisiblePings);
   pingAvailabilityTimer = setInterval(syncAutomaticPing, 750);
   window.on('minimize', () => {
+    cancelVisiblePings();
     pauseAutomaticPing();
     if (launchOptions.trayOnMinimize) hideInTray();
   });
   window.on('close', event => {
+    cancelVisiblePings();
     if (allowClose) return;
     event.preventDefault();
     if (launchOptions.trayOnClose) hideInTray();
     else requestExit();
   });
   window.on('closed', () => {
+    cancelVisiblePings();
     clearInterval(pingAvailabilityTimer);
     pauseAutomaticPing();
     clearInterval(gameTimer);
     clearInterval(overlayTimer);
+    clearInterval(gameBarTimer);
+    gameBarTimer = undefined;
     overlay?.destroy();
     overlay = undefined;
     tray?.destroy();
@@ -834,25 +976,49 @@ app.whenReady().then(async () => {
     if (action === 'maximize') window.isMaximized() ? window.unmaximize() : window.maximize();
     if (action === 'close') window.close();
   });
-  handle('installation', () => ({ directory, launchOptions, automaticPing: Boolean(automaticPing) }));
+  handle('installation', () => ({ version: app.getVersion().replace(/^(\d+\.\d+)\.0$/u, '$1'), directory, launchOptions, automaticPing: Boolean(automaticPing),
+    admin: desktop.isAdmin() }));
+  handle('relaunch-admin', async () => {
+    if (desktop.isAdmin()) return { admin: true };
+    const previousAdmin = Boolean(launchOptions.launcherAdmin);
+    launchOptions = { ...launchOptions, launcherAdmin: true };
+    await mkdir(path.dirname(configPath()), { recursive: true });
+    await writeFile(configPath(), JSON.stringify({ directory, launchOptions }), 'utf8');
+    allowClose = true;
+    if (await elevateLauncher()) {
+      app.quit();
+      return { admin: true };
+    }
+    allowClose = false;
+    launchOptions = { ...launchOptions, launcherAdmin: previousAdmin };
+    await writeFile(configPath(), JSON.stringify({ directory, launchOptions }), 'utf8').catch(() => {});
+    throw new Error(strings.launcherAdminFailed[language]);
+  });
   handle('display-modes', desktop.displayChoices);
   handle('crosshair', () => crosshair);
-  handle('crosshair-mode-locked', gameFilesInUse);
-  handle('set-crosshair', input => queueCrosshairSettings(async () => {
-    const design = availableDesign(normalizeCrosshair(input), launchOptions.reshadeFix);
-    if (design.mode !== crosshair.mode && await gameFilesInUse()) {
-      throw new Error(strings.crosshairModeLocked[0]);
-    }
-    if (JSON.stringify(design) === JSON.stringify(crosshair)) return { design: crosshair, notice: '' };
+  handle('crosshair-mode-locked', async () => Boolean(await gameFilesInUse()) || gameCrosshair?.native === 'unknown');
+  handle('gamebar-status', refresh => gameBar.setupStatus(refresh === true));
+  handle('gamebar-install-widget', gameBar.installWidget);
+  handle('gamebar-open', async () => {
+    const state = await gameBar.installation();
+    if (!state?.gameBar) throw new Error(strings.gameBarMissing[language]);
+    await shell.openExternal(state.widget ? `ms-gamebar:activate/${state.widget}_App_Crosshair` : 'ms-gamebar:');
+  });
+  handle('set-crosshair', input => queueCrosshairSettings(() =>
+    setCrosshairDesign(availableDesign(normalizeCrosshair(input), launchOptions.reshadeFix), crosshairFile)));
+  handle('set-crosshair-enabled', enabled => queueCrosshairSettings(async () => {
+    if (typeof enabled !== 'boolean') throw new TypeError('Expected crosshair visibility to be a boolean.');
+    if (enabled === Boolean(launchOptions.crosshairEnabled)) return { enabled };
     const previous = crosshairSession(crosshair, launchOptions.crosshairEnabled);
-    await mkdir(path.dirname(crosshairFile), { recursive: true });
-    await writeFile(crosshairFile, JSON.stringify(design), 'utf8');
-    crosshair = design;
-    const notice = await updateCrosshairSession(previous);
-    return { design: crosshair, notice };
+    const nextOptions = { ...launchOptions, crosshairEnabled: enabled };
+    await mkdir(path.dirname(configPath()), { recursive: true });
+    await replaceCrosshairFile(configPath(), JSON.stringify({ directory, launchOptions: nextOptions }));
+    launchOptions = nextOptions;
+    return { enabled, notice: await updateCrosshairSession(previous) };
   }));
   const profileFolder = path.join(app.getPath('documents'), 'DayZ');
   const profileUser = userInfo().username;
+  handle('dayz-nvidia-profile', () => nvidia.read());
   handle('profile-controls', async () => profileState(await readProfiles(profileFolder, profileUser)));
   let pendingUpdate;
   let installingUpdate = false;
@@ -911,14 +1077,15 @@ app.whenReady().then(async () => {
       size: typeof options?.video?.size === 'string' ? options.video.size : '' };
     if (video.enabled) desktop.resolveMode(video.size);
     const hotkey = options?.reshadeHotkey;
-    const nextOptions = { profile, parameters, additionalMods, threads, splash: options?.splash === true,
+    const nvidiaChange = options?.nvidia;
+    const nextOptions = { profile, parameters, additionalMods, threads, nvidia: launchOptions.nvidia, splash: options?.splash === true,
       pause: options?.pause === true, video, noBenchmark: options?.noBenchmark === true,
       crosshairEnabled: options?.crosshairEnabled === true,
       launcherAdmin: options?.launcherAdmin === true,
       trayOnClose: options?.trayOnClose === true, trayOnMinimize: options?.trayOnMinimize === true,
       trayOnLaunch: options?.trayOnLaunch === true,
       repairBattleye: options?.repairBattleye === true,
-      reshadeFix: options?.repairBattleye === true && options?.reshadeFix === true,
+      reshadeFix: options?.reshadeFix === true,
       reshadeHotkey: hotkey ?? launchOptions.reshadeHotkey,
       scriptDebug: options?.scriptDebug === true, runAsAdmin: options?.runAsAdmin === true };
     const nextCrosshair = availableDesign(crosshair, nextOptions.reshadeFix);
@@ -933,6 +1100,10 @@ app.whenReady().then(async () => {
       options?.dayzControls, async () => {
         const restoreHotkey = hotkey === undefined ? null : await writeHotkey(normalized, hotkey);
         try {
+          if (nvidiaChange !== undefined) {
+            nvidia.apply(nvidiaChange);
+            nextOptions.nvidia = { latency: nvidiaChange.smooth ? 2 : nvidiaChange.latency, smooth: nvidiaChange.smooth };
+          }
           await writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8');
         } catch (error) {
           await restoreHotkey?.();
@@ -971,7 +1142,7 @@ app.whenReady().then(async () => {
         const rows = catalogWithReference(latest, reference, verified, true);
         if (!rows.length) return;
         lastProgress = Date.now();
-        window.webContents.send('catalog-progress', selectCatalog(rows));
+        window.webContents.send('catalog-progress', selectCatalog(rows, true));
       };
       const referenceRequest = readReference().then(rows => {
         reference = client ? rows : rows.map(row => ({ ...row, provisional: Number.isInteger(row.queryPort) && row.queryPort > 0 && row.queryPort <= 65535 }));
@@ -994,9 +1165,12 @@ app.whenReady().then(async () => {
           return { rows: [...catalog.values()].map(({ workshopMods, mods, ...row }) => row), partial: true,
             steamAvailable: Boolean(client) };
         }
-        const rows = selectCatalog(catalogWithReference(result.rows, reference, verified, false));
+        const rows = selectCatalog(catalogWithReference(result.rows, reference, verified, false), true);
         if (result.rows.length && rows.some(row => !row.offline)) {
-          await writeFile(catalogFile + '.tmp', JSON.stringify(rows), 'utf8')
+          await writeFile(catalogFile + '.tmp', JSON.stringify(rows.map(row => {
+            const mods = row.modded && cachedMods(catalog.get(row.id));
+            return mods ? { ...row, workshopMods: mods } : row;
+          })), 'utf8')
             .then(() => rename(catalogFile + '.tmp', catalogFile)).catch(() => {});
         }
         return { rows, partial: result.partial, steamAvailable: Boolean(client) };
@@ -1024,17 +1198,20 @@ app.whenReady().then(async () => {
   });
 
   handle('refresh-server', id => verifyServer(getServer(id)));
+  handle('cancel-visible-pings', cancelVisiblePings);
   handle('server-ping', async (id, queryPort) => {
-    const signal = automaticPing?.signal;
-    if (!signal || !canAutomaticallyPing()) return { paused: true };
+    if (!window.isVisible() || window.isMinimized() ||
+        (!(automaticPing && canAutomaticallyPing()) && !window.isFocused())) return { paused: true };
+    // A tab can be closed while a manual refresh or join still needs its own verification.
+    visiblePing ??= { controller: new AbortController(), requests: new Map() };
+    const { controller: { signal }, requests } = visiblePing;
     const server = getServer(id);
-    if (server.offline || server.queryPort !== queryPort) return null;
-    const direct = await pingServer(server, 3, signal);
+    if (server.queryPort !== queryPort) return null;
+    const updated = await verifyServer(server, signal, requests);
     if (signal.aborted) return { paused: true };
-    if (direct) return { ping: direct.ping, pingSource: direct.pingSource };
-    const reply = await steam?.ping(server, false, signal).catch(() => null);
-    if (signal.aborted) return { paused: true };
-    return reply?.pingSource === 'steam' ? { ping: reply.ping, pingSource: reply.pingSource } : null;
+    const { players, slots, queue, password, ping, pingSource, time } = updated;
+    return { name: updated.name, players, slots, queue, password, ping, pingSource, time,
+      offline: Boolean(updated.offline), provisional: Boolean(updated.provisional) };
   });
   handle('copy-address', id => {
     const server = getServer(id);
@@ -1053,10 +1230,29 @@ app.whenReady().then(async () => {
     return local;
   }
 
+  handle('workshop-pause', paused => {
+    const client = getSteam();
+    if (typeof paused !== 'boolean' || !client.suspendDownloads) throw new Error('Пауза недоступна в этой версии Steam.');
+    client.suspendDownloads(client.workshop, paused);
+    client.downloadsPaused = paused;
+    return paused;
+  });
+  handle('workshop-state', () => {
+    if (!steam) return null;
+    const items = steam.subscriptions().map(id => {
+      const flags = steam.state(steam.workshop, BigInt(id));
+      const updating = Boolean(flags & (16 | 32));
+      return { id, updating, progress: updating ? steam.modDownloadProgress(id) : null };
+    });
+    return { items, paused: Boolean(steam.downloadsPaused) };
+  });
+
   handle('library', async () => {
     let client;
     try { client = getSteam(); } catch (error) { if (!localWorkshopRoot()) throw error; }
     const states = client ? client.subscriptions().map(id => client.modState({ id })) : await localWorkshopLibrary(localWorkshopRoot());
+    const names = new Map();
+    for (const { mods } of remembered.values()) for (const mod of mods) if (mod.name) names.set(mod.id, mod.name);
     return Promise.all(states.map(async state => {
       let name;
       if (state.directory) {
@@ -1071,7 +1267,8 @@ app.whenReady().then(async () => {
         }
       }
       const { directory, ...data } = state;
-      return { ...data, name: name || 'Workshop #' + id, installed: Boolean(directory) };
+      return { ...data, name: name || names.get(state.id) || 'Workshop #' + state.id, installed: Boolean(directory),
+        progress: state.updating ? client?.modDownloadProgress(state.id) : null };
     }));
   });
 
@@ -1086,13 +1283,16 @@ app.whenReady().then(async () => {
         if (mod.directory && !mod.updating && !mod.needsUpdate) return;
         throw new Error('Steam не принял запрос на обновление мода.');
       }
-      const started = Date.now();
+      let started = Date.now();
       let stableSince = 0;
       let lastProgress;
       while (!window.isDestroyed() && Date.now() - started < 20 * 60_000) {
+        const tick = Date.now();
         await sleep(650);
+        if (steam.downloadsPaused) started += Date.now() - tick;
         if (window.isDestroyed()) break;
         const current = steam.modState({ id });
+        if (mod.subscribed && !current.subscribed) return false;
         const progress = current.updating ? steam.modDownloadProgress(id) : null;
         const progressKey = progress ? progress.downloaded + '/' + progress.total : '';
         if (lastProgress !== progressKey) {
@@ -1109,6 +1309,9 @@ app.whenReady().then(async () => {
       throw new Error('Steam не принял запрос на отписку.');
     }
   });
+  const workshopInfo = require('./workshop-info')();
+  handle('mod-previews', workshopInfo.previews);
+  handle('mod-info', workshopInfo.details);
   handle('workshop-all', (action, picked) => {
     const client = getSteam();
     if (action !== 'download' && action !== 'unsubscribe') throw new Error('Недопустимый запрос.');
@@ -1119,8 +1322,12 @@ app.whenReady().then(async () => {
   });
 
   handle('download', async id => {
-    const mods = await getMods(getServer(id));
-    for (const mod of mods) getSteam().queue(mod);
+    const server = await getLiveServer(id);
+    const mods = await getMods(server);
+    rememberServer(server, mods);
+    const states = await installedStates(mods);
+    for (const mod of states) if (!mod.installed) getSteam().queue(mod);
+    return mods.map(mod => mod.id);
   });
 
   handle('workshop', async (serverId, modId) => {
@@ -1133,8 +1340,9 @@ app.whenReady().then(async () => {
     return launchGame(async () => {
       launchProgress('verifyingLaunchServer');
       const server = await getLiveServer(id);
-      const mods = picked ?? (await getMods(server)).map(mod => mod.id);
-      return { server, mods };
+      const required = picked == null ? await getMods(server) : null;
+      if (required) rememberServer(server, required);
+      return { server: server.password && !password ? null : server, mods: picked ?? required.map(mod => mod.id) };
     }, password);
   });
   handle('check-game-stopped', requireGameStopped);

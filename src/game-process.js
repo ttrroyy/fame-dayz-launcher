@@ -41,7 +41,7 @@ function isDayzProcess(pid) {
 }
 
 function dayzGamePid() {
-  return processes().find(p => p.name === gameImage)?.pid;
+  return processes().find(process => process.name === gameImage)?.pid ?? null;
 }
 
 function stopOne(process, expected) {
@@ -66,8 +66,9 @@ async function stopDayz(directory, launching = false) {
   let stopped = false;
   let attempts = 0;
   let quietPolls = 0;
-  // The launcher can hand off to the game between two process snapshots.
-  const requiredQuietPolls = launching ? 16 : 7;
+  // The launcher can hand off to the game between two process snapshots; BattlEye may take
+  // several seconds to spawn dayz_x64 after DayZ_BE launches, so wait longer when stopping a launch.
+  const requiredQuietPolls = launching ? 60 : 7;
   while (attempts < 8) {
     let remaining = false;
     const found = processes().sort((a, b) => Number(a.name !== launcherImage) - Number(b.name !== launcherImage));

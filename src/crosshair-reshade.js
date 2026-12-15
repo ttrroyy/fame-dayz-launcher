@@ -156,6 +156,12 @@ function isCrosshairShader(source) {
   return /^\/\*\*\r?\n \* FDZL Crosshair - ReShade Shader\r?\n/u.test(source);
 }
 
+async function shaderIsEnabled(directory) {
+  const source = await readCrosshairShader(reshadeCrosshairPath(directory));
+  if (!source || !isCrosshairShader(source)) return false;
+  return Number(source.match(/^#define XHAIR_OPACITY (\S+)$/mu)?.[1]) > 0;
+}
+
 async function updateReshadeCrosshair(directory, design, enabled) {
   const target = reshadeCrosshairPath(directory);
   if (!isCrosshairShader(await readCrosshairShader(target) ?? '')) {
@@ -170,4 +176,4 @@ async function removeReshadeCrosshair(directory) {
   await removeOwnedShader(path.join(directory, 'reshade-shaders', 'fdzl_xhair.fx'));
 }
 
-module.exports = { generateShader, reshadeCrosshairPath, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair };
+module.exports = { generateShader, shaderIsEnabled, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair };

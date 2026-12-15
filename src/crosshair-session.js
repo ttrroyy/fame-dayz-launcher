@@ -3,15 +3,8 @@ const { lstat, rename, rm, writeFile } = require('node:fs/promises');
 
 function crosshairSession(design, enabled) {
   return {
-    native: enabled && design.mode !== 'overlay' ? design.mode : null,
+    native: enabled && design.mode === 'reshade' ? design.mode : null,
     overlay: enabled && design.mode === 'overlay' ? design : null,
-  };
-}
-
-function changeCrosshairSession(active, desired, enabled) {
-  return {
-    native: active.native,
-    overlay: active.native || !enabled ? null : desired.overlay || active.overlay,
   };
 }
 
@@ -35,4 +28,4 @@ async function replaceCrosshairFile(target, content) {
   }
 }
 
-module.exports = { crosshairSession, changeCrosshairSession, overlayDesign, replaceCrosshairFile };
+module.exports = { crosshairSession, overlayDesign, replaceCrosshairFile };

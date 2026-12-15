@@ -153,6 +153,17 @@ function decodeMods(chunks) {
   return [...mods.values()];
 }
 
+// Older profiles contain the display glyphs instead of the original Discord codes.
+const profileCodes = new Map();
+for (const [code, glyph] of Object.entries(require('./data/emoji-shortcodes'))) {
+  const key = glyph.replaceAll('\ufe0f', '');
+  if (!profileCodes.has(key)) profileCodes.set(key, ':' + code + ':');
+}
+function gameNickname(name) {
+  return Array.from(new Intl.Segmenter().segment(name), ({ segment }) =>
+    profileCodes.get(segment.replaceAll('\ufe0f', '')) ?? segment).join('');
+}
+
 function launchArguments(server, modPaths, password, options = { splash: true }) {
   if (server) endpoint(server.ip, server.port);
   if (modPaths.some(path => /[;"]/u.test(path))) {
@@ -166,7 +177,7 @@ function launchArguments(server, modPaths, password, options = { splash: true })
   if (!options.video?.enabled && options.windowed) args.push('-window');
   if (options.noBenchmark) args.push('-nobenchmark');
   if (options.scriptDebug) args.push('-scriptDebug=true');
-  if (options.profile && !/["\r\n\0]/u.test(options.profile)) args.push('-name=' + options.profile);
+  if (options.profile && !/["\r\n\0]/u.test(options.profile)) args.push('-name=' + gameNickname(options.profile));
   if (password) args.push('-password=' + password);
   if (options.parameters) {
     const extra = launchParameters(options.parameters);

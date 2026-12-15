@@ -89,6 +89,7 @@ class Steam {
       unsubscribe: 'uint64_t SteamAPI_ISteamUGC_UnsubscribeItem(void *, uint64_t)',
     };
     for (const [name, signature] of Object.entries(functions)) this[name] = dll.func(signature);
+    try { this.suspendDownloads = dll.func('void SteamAPI_ISteamUGC_SuspendDownloads(void *, bool)'); } catch {}
 
     process.env.SteamAppId = String(APP);
     process.env.SteamGameId = String(APP);
@@ -285,7 +286,7 @@ class Steam {
       this.install(this.workshop, id, size, buffer, buffer.length, timestamp);
     const end = buffer.indexOf(0);
     const directory = success && end > 0 ? buffer.toString('utf8', 0, end) : '';
-    return { id: mod.id, name: mod.name, directory, updating: downloading, needsUpdate: Boolean(bits & 8), subscribed: Boolean(bits & 1),
+    return { id: mod.id, name: mod.name, directory, updating: downloading, wasInstalled: Boolean(bits & 4), needsUpdate: Boolean(bits & 8), subscribed: Boolean(bits & 1),
       bytes: Number(size.readBigUInt64LE()), updated: timestamp.readUInt32LE() * 1000 };
   }
 

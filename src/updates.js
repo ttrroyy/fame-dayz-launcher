@@ -64,7 +64,7 @@ async function findRelease(current, distribution) {
       const batch = await response.json();
       if (!Array.isArray(batch)) break;
       releases.push(...batch.filter(release => versionParts(release?.tag_name) &&
-        !release.draft && !release.prerelease && !newerThan('0.1.0', release.tag_name)));
+        !release.draft && !release.prerelease));
       if (batch.length < 100) break;
     }
   } catch {}
