@@ -103,9 +103,8 @@
   word-break: normal !important;
 }
 [class*="Chat_emoji__"] { width: 1.2em !important; height: 1.2em !important; object-fit: contain; vertical-align: -.2em !important; }
-.fdzl-killfeed-card :is(strong,b,span) { white-space: pre-line !important; overflow-wrap: normal !important; }
-.fdzl-killfeed-card .fdzl-card-line :is(strong,b) { overflow-wrap: anywhere !important; }
-.fdzl-killfeed-card .fdzl-card-line { display: block; min-width: 0; text-wrap: pretty !important; }
+.fdzl-killfeed-card :is(strong,b,span) { white-space: pre-line !important; overflow-wrap: anywhere !important; }
+.fdzl-killfeed-card .fdzl-card-line { display: block; min-width: 0; min-height: 1lh; text-wrap: wrap !important; }
 .fdzl-killfeed-author { min-width: 0; overflow-wrap: anywhere; }
 .fdzl-killfeed-bot {
   display: inline-flex;

@@ -70,7 +70,7 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
   // Discord displays a field's name above its value. Some bots also flatten
   // a complete kill card into one description, without the header newline.
   function cardRows(value, heading = false) {
-    if (typeof value !== 'string') return [];
+    if (typeof value !== 'string' || !value) return [];
     return value.slice(0, 4000).split(/\r\n?|\n|\u2028|\u2029/u).flatMap(line => {
       const match = /^(.+?(?:⚔[\ufe0e\ufe0f]?|:crossed_swords:)(?:\*\*|__)?)[ \t]*(?=(?:👤|:bust_in_silhouette:))/u.exec(line);
       const label = match ? match[1] : line;
@@ -104,16 +104,11 @@ function showKillfeedEmbeds(document, aliases, icons, language, alignLatestMessa
       const rows = [
         ...cardRows(embed.title, true),
         ...cardRows(embed.description),
-        ...fields.flatMap(field => {
-          const label = typeof field?.name === 'string' ? field.name : '';
-          const value = typeof field?.value === 'string' ? field.value : '';
-          if (/(?:⚔|:crossed_swords:)/u.test(label) || /[\r\n]/u.test(value) ||
-              /^(?:👤|:bust_in_silhouette:)/u.test(value)) {
-            return [...cardRows(label, true), ...cardRows(value)];
-          }
-          return cardRows([label, value].filter(Boolean).join(' '));
-        }),
-      ].filter(line => line.length);
+        ...fields.flatMap(field => [
+          ...cardRows(field?.name, true),
+          ...cardRows(field?.value),
+        ]),
+      ];
       if (!rows.length && !footer.length) return [];
       const color = Number.isInteger(embed.color) && embed.color >= 0 && embed.color <= 0xffffff
         ? '#' + embed.color.toString(16).padStart(6, '0') : undefined;

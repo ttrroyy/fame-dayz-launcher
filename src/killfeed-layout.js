@@ -73,6 +73,13 @@ const KillfeedLayout = (() => {
     };
   }
 
+  function previewDisplay(display, video) {
+    const size = video?.enabled && !display.live && /^(\d{3,5})x(\d{3,5})$/u.exec(video.size);
+    if (!size) return display;
+    const dpi = display.scaleFactor || 1;
+    return { width: Math.round(Number(size[1]) / dpi), height: Math.round(Number(size[2]) / dpi) };
+  }
+
   function bounds(layout, display) {
     return {
       x: display.x + Math.round(display.width * layout.x / 100),
@@ -123,7 +130,7 @@ const KillfeedLayout = (() => {
     return list.scrollTop;
   }
 
-  return { origin, defaults, edges, gameBarWidth, widgetUrl, sourceUrl, channelLink, shortcut, normalize, bounds, dragChanges, overlayChanges,
+  return { origin, defaults, edges, gameBarWidth, widgetUrl, sourceUrl, channelLink, shortcut, normalize, bounds, previewDisplay, dragChanges, overlayChanges,
     alignLatestMessages };
 })();
 

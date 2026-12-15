@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut, dragChanges, overlayChanges,
+const { bounds, previewDisplay, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut, dragChanges, overlayChanges,
   alignLatestMessages } = require('../src/killfeed-layout');
 const showKillfeedEmbeds = require('../src/killfeed-embeds');
 
@@ -78,7 +78,7 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   const footer = first.props.children.at(-1);
   assert.ok(rows.every(row => row.props.className === 'fdzl-card-line'));
   assert.deepEqual(rows.map(row => text(row.props.children)),
-    ['Chernarus PLUS', 'Player A kill player Player B', '🔫 Weapon: M4-A1', 'Distance: 13 m']);
+    ['Chernarus PLUS', 'Player A kill player Player B', '🔫 Weapon:', 'M4-A1', 'Distance:', '13 m']);
   assert.equal(text(footer.props.children), 'Midnight.Log • Сегодня, в 13:39');
   assert.equal(first.props.style['--fdzl-card-accent'], '#e05320');
   assert.equal(text(second.props.children[0].props.children), 'Second embed');
@@ -86,7 +86,7 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   assert.equal(name.props.children[0].props.children, 'Integration');
   assert.deepEqual(name.props.children[1].props, { className: 'fdzl-killfeed-bot', children: 'БОТ' });
   assert.equal(plainBody, null);
-  assert.equal(rows[2].props.children.find(item => item.type === 'emoji')?.src, 'data:image/svg+xml;base64,dGVzdA==');
+  assert.equal(rows[2].props.children[0].content.find(item => item.type === 'emoji')?.src, 'data:image/svg+xml;base64,dGVzdA==');
   assert.equal(entry.content, '');
   const lines = [{ type: 'text', content: 'Scout убил Nomad (KA-M, 7m)\nENVY убил Ranger (AK-12, 15.28m)' }];
   const plain = { id: '2', author, content: lines[0].content, content_parsed: lines };
@@ -96,12 +96,19 @@ test('the widget preserves plain killfeed wording and renders each embed with it
   for (const embed of [
     { fields: [{ name: heading, value: event + '\n🔫 Weapon: BC-89\n📏 Distance: 14 m' }] },
     { description: heading + ' ' + event + '\r\n🔫 Weapon: BC-89\r\n📏 Distance: 14 m' },
-    { title: heading, description: event, fields: [{ name: '🔫 Weapon:', value: 'BC-89' }, { name: '📏 Distance:', value: '14 m' }] },
+    { title: heading, description: event + '\n🔫 Weapon: BC-89\n📏 Distance: 14 m' },
   ]) {
     const card = chat.renderMessage({ ...entry, embeds: [embed] }).props.children[4];
     assert.deepEqual(card.props.children.slice(0, -1).map(row => text(row.props.children).replaceAll('\ufe0e', '')),
       [heading, '👤 piskipopki kill player 💀 IlyaAkbar', '🔫 Weapon: BC-89', '📏 Distance: 14 m']);
   }
+  const longName = 'Survivor'.repeat(12);
+  const alternate = { title: 'Livonia', description: 'First\n\nSecond', fields: [
+    { name: 'Event', value: longName + '\nNext player' }, { name: 'Range', value: '87 m' },
+  ] };
+  const alternateCard = chat.renderMessage({ ...entry, embeds: [alternate] }).props.children[4];
+  assert.deepEqual(alternateCard.props.children.slice(0, -1).map(row => text(row.props.children)),
+    ['Livonia', 'First', '', 'Second', 'Event', longName, 'Next player', 'Range', '87 m']);
   const delayed = { ...entry, embeds: [{ description: '🌍\n**Survivor**' }] };
   const display = () => chat.renderMessage(delayed).props.children[4].props.children;
   assert.equal(text(display()[0].props.children), '🌍');
@@ -214,4 +221,21 @@ test('following the latest messages keeps the first visible author attached to i
   assert.equal(padding, 0);
   list.clientHeight = 290;
   assert.equal(alignLatestMessages(list), 0);
+});
+
+test('editor and overlay use the same frame at different resolutions, offsets and Windows scales', () => {
+  const layout = normalize({ x: 85, y: 66, width: 15, height: 34 });
+  for (const [width, height] of [[1280, 960], [1920, 1080], [1920, 1440], [3440, 1440], [3840, 2160]]) {
+    for (const scaleFactor of [1, 1.25, 1.5, 2]) {
+      const area = { width: Math.round(width / scaleFactor), height: Math.round(height / scaleFactor) };
+      const display = previewDisplay({ width: 1600, height: 900, scaleFactor }, { enabled: true, size: width + 'x' + height });
+      assert.deepEqual(display, area);
+      const live = previewDisplay({ ...area, live: true }, { enabled: true, size: '800x600' });
+      const preview = bounds(layout, { ...display, x: 0, y: 0 });
+      const game = bounds(layout, { ...live, x: -2560, y: 73 });
+      assert.deepEqual(game, { ...preview, x: preview.x - 2560, y: preview.y + 73 });
+      assert.equal(preview.x + preview.width, area.width);
+      assert.equal(preview.y + preview.height, area.height);
+    }
+  }
 });

@@ -60,6 +60,7 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   let channelAvatar = '';
   let gameDisplay;
   let gameDisplayId;
+  let lastGame;
   let registered = '';
   let unavailable = '';
   let widgetSession;
@@ -93,23 +94,29 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   }
 
   function displayFor(game) {
-    if (game) {
-      const point = screen.screenToDipPoint({ x: Math.round(game.x), y: Math.round(game.y) });
+    // Retain the last client area when Alt+Tab gives the editor focus.
+    if (game) lastGame = game;
+    else if (!lastGame?.stillOpen?.()) lastGame = null;
+    if (lastGame) {
+      const point = screen.screenToDipPoint({ x: Math.round(lastGame.x), y: Math.round(lastGame.y) });
       const display = screen.getDisplayNearestPoint(point);
       gameDisplayId = display.id;
-      return display.bounds;
+      const rect = lastGame.client ? screen.screenToDipRect(null, lastGame.client) : display.bounds;
+      return { ...rect, live: true, scaleFactor: display.scaleFactor };
     }
     const previous = screen.getAllDisplays().find(display => display.id === gameDisplayId);
-    if (previous) return previous.bounds;
     const launcher = parent && !parent.isDestroyed() ? parent.getBounds() : null;
-    return screen.getDisplayNearestPoint(launcher
+    const display = previous || screen.getDisplayNearestPoint(launcher
       ? { x: Math.round(launcher.x + launcher.width / 2), y: Math.round(launcher.y + launcher.height / 2) }
-      : { x: 0, y: 0 }).bounds;
+      : { x: 0, y: 0 });
+    return { ...display.bounds, live: false, scaleFactor: display.scaleFactor };
   }
 
   function updateDisplay(display = displayFor(foregroundGame())) {
-    if (gameDisplay?.width === display.width && gameDisplay?.height === display.height) return;
-    gameDisplay = { width: display.width, height: display.height };
+    const { width, height, live, scaleFactor } = display;
+    if (gameDisplay?.width === width && gameDisplay.height === height &&
+        gameDisplay.live === live && gameDisplay.scaleFactor === scaleFactor) return;
+    gameDisplay = { width, height, live, scaleFactor };
     publish();
   }
 

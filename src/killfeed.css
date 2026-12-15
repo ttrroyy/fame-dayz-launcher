@@ -65,6 +65,16 @@
   overflow: hidden;
   background: repeating-conic-gradient(#2c2c30 0% 25%, #222225 0% 50%) 0 0 / 24px 24px;
 }
+.killfeed-hud {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  width: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #111);
+}
 #killfeed-box {
   position: absolute;
   overflow: hidden;

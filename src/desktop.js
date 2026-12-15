@@ -115,12 +115,17 @@ function killfeedGame() {
   if (!hwnd || isMinimized(hwnd)) return null;
   const previous = setDpiContext(-4);
   try {
-    const center = clientCenter(hwnd);
-    return center && { ...center, focus: () => setForeground(hwnd) };
+    const center = clientCenter(hwnd, true);
+    if (!center) return null;
+    const owner = center.pid;
+    return { ...center, focus: () => setForeground(hwnd), stillOpen() {
+      const pid = Buffer.alloc(4);
+      return Boolean(windowPid(hwnd, pid)) && pid.readUInt32LE() === owner;
+    } };
   } finally { if (previous) setDpiContext(previous); }
 }
 
-function clientCenter(hwnd) {
+function clientCenter(hwnd, includeBounds = false) {
   const rect = Buffer.alloc(16);
   if (!clientRect(hwnd, rect)) return null;
   const width = rect.readInt32LE(8);
@@ -128,7 +133,10 @@ function clientCenter(hwnd) {
   if (width <= 0 || height <= 0) return null;
   const point = Buffer.alloc(8);
   if (!clientToScreen(hwnd, point)) return null;
-  return { x: point.readInt32LE() + width / 2, y: point.readInt32LE(4) + height / 2, pid: lastPid };
+  const x = point.readInt32LE(), y = point.readInt32LE();
+  const center = { x: x + width / 2, y: y + height / 2, pid: lastPid };
+  if (includeBounds) center.client = { x, y, width, height };
+  return center;
 }
 
 function exclusiveDirect3D() {

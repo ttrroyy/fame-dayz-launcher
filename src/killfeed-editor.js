@@ -89,7 +89,7 @@
     const { x, y, width, baseWidth, height, mode, opacity: alpha, textScale: size } = draft || state.settings;
     preview.style.setProperty('--fdzl-opacity', alpha / 100);
     preview.style.setProperty('--fdzl-text-scale', size / 100);
-    const display = state.gameDisplay || window.screen;
+    const display = KillfeedLayout.previewDisplay(state.gameDisplay || window.screen, options.video);
     const ratio = display.width / display.height;
     viewport.style.setProperty('--fdzl-display-ratio', ratio);
     screen.style.aspectRatio = ratio;
@@ -97,7 +97,8 @@
     const scale = fitScale * zoomFactor;
     if (scale > 0) {
       previewScale = scale;
-      screen.style.width = Math.floor(display.width * scale) + 'px';
+      screen.style.width = display.width * scale + 'px';
+      screen.style.height = display.height * scale + 'px';
       const frame = previewFrame = bounds({ x, y, width, height }, { x: 0, y: 0, width: display.width, height: display.height });
       preview.style.setProperty('--fdzl-width-stretch', mode === 'gamebar' ? frame.width / gameBarWidth : width / baseWidth);
       placeFrame();
@@ -125,6 +126,7 @@
   viewport.addEventListener('scroll', placeFrame);
   $('killfeed-page').addEventListener('scroll', placeFrame);
   window.addEventListener('resize', paint);
+  $('settings-dialog').addEventListener('close', paint);
   viewport.addEventListener('wheel', event => {
     if (!state || gesture || pan || !event.deltaY) return;
     event.preventDefault();
@@ -199,6 +201,7 @@
     if (!editingLink && last?.url !== value.settings.url) link.value = channelLink(value.settings.url);
     clearLink.hidden = !link.value;
     if (first || lastDisplay?.width !== value.gameDisplay?.width || lastDisplay?.height !== value.gameDisplay?.height ||
+        lastDisplay?.live !== value.gameDisplay?.live || lastDisplay?.scaleFactor !== value.gameDisplay?.scaleFactor ||
         coordinates.some(input => last[input.name] !== value.settings[input.name]) ||
         last.baseWidth !== value.settings.baseWidth || last.mode !== value.settings.mode ||
         last.opacity !== value.settings.opacity || last.textScale !== value.settings.textScale) paint();
