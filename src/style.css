@@ -388,6 +388,26 @@ dialog form { display: grid; gap: 12px; }
 .clear-field:hover { color: #fff; }
 .binding-field .clear-field:disabled, .binding-field .clear-field[hidden], #killfeed-clear-link[hidden] { display: none; }
 #overlay-admin-status:empty, #killfeed-admin-status:empty, #killfeed-settings-status:empty, #killfeed-status:empty { display: none; }
+#discord-picker { margin: 0; }
+#discord-picker > summary { cursor: pointer; padding: 7px 10px; list-style: none; display: flex; align-items: center; gap: 6px; }
+#discord-picker > summary::-webkit-details-marker { display: none; }
+#discord-picker > summary::after { content: ""; width: 10px; height: 10px; margin-left: auto; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat center / contain; transition: transform .15s; }
+#discord-picker[open] > summary::after { transform: rotate(180deg); }
+#discord-search { width: 100%; margin: 4px 0 6px; }
+#discord-servers { max-height: 240px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 5px; background: var(--rail); }
+#discord-servers:empty { display: none; }
+#discord-servers > details > summary { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; list-style: none; color: var(--ink); }
+#discord-servers > details > summary::-webkit-details-marker { display: none; }
+#discord-servers > details > summary:hover { background: var(--panel); }
+#discord-servers > details + details { border-top: 1px solid var(--edge); }
+#discord-servers summary img { width: 20px; height: 20px; border-radius: 50%; flex: none; object-fit: cover; }
+.discord-channel { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; border: none; border-radius: 0;
+  background: transparent; padding: 5px 10px 5px 26px; color: var(--muted); min-width: 0; }
+.discord-channel::before { content: "#"; flex: none; width: 13px; text-align: center; color: #72767d; font-weight: 700; }
+.discord-channel-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.discord-channel:hover { background: var(--panel); color: var(--ink); }
+.discord-channel:hover::before { color: var(--ink); }
 .mod-transfer { display: flex; gap: 8px; align-items: center; }
 .mod-transfer progress { flex: 1; width: 0; height: 7px; accent-color: #f0f0f1; }
 .mod-transfer span { font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }

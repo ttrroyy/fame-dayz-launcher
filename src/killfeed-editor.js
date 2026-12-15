@@ -302,12 +302,16 @@
         async function populate() {
           const result = await api.killfeedChannels(guild.id);
           const items = result.map(channel => {
-            const item = button('# ' + channel.name, channel.name, () => {
+            const item = button('', channel.name, () => {
               link.value = 'https://discord.com/channels/' + guild.id + '/' + channel.id;
               editingLink = true;
               picker.open = false;
               commitLink(true);
             }, 'discord-channel');
+            const name = document.createElement('span');
+            name.className = 'discord-channel-name';
+            name.textContent = channel.name;
+            item.append(name);
             section.append(item);
             return item;
           });
