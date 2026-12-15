@@ -40,8 +40,6 @@ const outlinePage = 'data:text/html;charset=utf-8,' + encodeURIComponent(
 
 function createKillfeed(file, foregroundGame, notify, parent, language = () => 'ru', desktop = {}) {
   const gameBarFeed = createKillfeedGameBar();
-  const nativeFeed = require('./killfeed-dll')();
-  let dllError = false;
   let settings = normalize();
   let work = Promise.resolve();
   let overlay;
@@ -58,13 +56,11 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   let widgetSession;
   let stopped = false;
 
-  const state = () => ({ settings, loadError, dllError, channelName, channelAvatar, gameDisplay, shortcutBusy: Boolean(unavailable) });
+  const state = () => ({ settings, loadError, channelName, channelAvatar, gameDisplay, shortcutBusy: Boolean(unavailable) });
   const publish = () => notify(state());
 
   function closeOverlay() {
     const current = overlay;
-    nativeFeed.clear();
-    dllError = false;
     gameBarFeed.clear().catch(() => {});
     if (current?.interaction) stopReading(current, !current.window.isDestroyed() && current.window.isFocused());
     overlay = undefined;
@@ -85,7 +81,6 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
     controls(window, 'globalThis.fdzlKillfeedControls?.close()').catch(() => {});
     if (returnFocus && !interaction.game.focus?.()) window.blur();
     window.setFocusable(false);
-    if (settings.mode === 'dll') window.setOpacity(0);
   }
 
   function displayFor(game) {
@@ -135,16 +130,11 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       return;
     }
     const current = overlay;
-    if (!current?.ready || (settings.mode !== 'dll' && !current.window.isVisible())) return;
+    if (!current?.ready || !current.window.isVisible()) return;
     if (current.interaction) return stopReading(current, true);
     const game = foregroundGame();
     if (!game) return;
     const interaction = current.interaction = { game, display: displayFor(game) };
-    if (settings.mode === 'dll') {
-      nativeFeed.clear();
-      current.window.setOpacity(1);
-      current.window.showInactive();
-    }
     current.window.setFocusable(true);
     current.window.setIgnoreMouseEvents(false);
     current.window.focus();
@@ -400,37 +390,14 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
       return;
     }
     if (!game) {
-      nativeFeed.clear();
       if (current.window.isVisible()) current.window.hide();
       return;
     }
     if (Object.keys(frame).some(key => overlay.frame[key] !== frame[key])) {
-      nativeFeed.clear();
       overlay.window.setBounds(frame);
       overlay.frame = frame;
     }
     if (!current.ready) return;
-    if (settings.mode === 'dll' && !current.interaction) {
-      if (!current.window.isVisible()) {
-        current.window.setOpacity(0);
-        current.window.showInactive();
-        return;
-      }
-      if (Date.now() < (current.retryDll || 0)) return;
-      nativeFeed.draw(current.window, frame).then(() => {
-        if (overlay === current && dllError) {
-          dllError = false;
-          publish();
-        }
-      }).catch(() => {
-        if (overlay !== current || current.interaction) return;
-        nativeFeed.clear();
-        current.retryDll = Date.now() + 3000;
-        dllError = true;
-        publish();
-      });
-      return;
-    }
     if (!current.window.isVisible()) {
       current.window.showInactive();
       current.nextRaise = 0;

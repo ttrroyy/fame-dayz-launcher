@@ -86,19 +86,15 @@ async function removeLegacyCrosshair(directory) {
   if (saved) await removeMatching(backup, saved);
   if (hasDxgiHook) await removeMatching(dxgi, dxgiBytes);
 
+  // Remove any leftover FDZL injection files by name. They are uniquely FDZL-named,
+  // so deleting them is safe and clears old Hooks installs regardless of DLL version.
   for (const location of [directory, path.join(directory, 'fdzl')]) {
     const folder = await fileInfo(location);
     if (location !== directory && !folder?.isDirectory()) continue;
-    const dll = path.join(location, 'fdzl_crosshair.dll');
-    const bytes = await readDll(dll);
-    const owned = isOldCrosshair(bytes);
-    if (owned || hasHook || hasDxgiHook) {
-      for (const name of ['fdzl_crosshair.json', 'fdzl_inject.exe']) {
-        const file = path.join(location, name);
-        if ((await fileInfo(file))?.isFile()) await rm(file);
-      }
+    for (const name of ['fdzl_crosshair.dll', 'fdzl_crosshair.json', 'fdzl_inject.exe']) {
+      const file = path.join(location, name);
+      if ((await fileInfo(file))?.isFile()) await rm(file, { force: true });
     }
-    if (owned) await removeMatching(dll, bytes);
   }
 }
 

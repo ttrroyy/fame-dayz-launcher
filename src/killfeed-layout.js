@@ -68,7 +68,7 @@ const KillfeedLayout = (() => {
       streamkitLinked: changeLinked(value, previous),
       streamkitDisconnected: typeof value.streamkitDisconnected === 'boolean'
         ? value.streamkitDisconnected : previous.streamkitDisconnected,
-      mode: ['window', 'dll', 'gamebar'].includes(value.mode) ? value.mode : previous.mode,
+      mode: ['window', 'gamebar'].includes(value.mode) ? value.mode : previous.mode,
     };
   }
 

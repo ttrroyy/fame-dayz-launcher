@@ -9,14 +9,16 @@ const { fromStored, legacyGeometry, normalize, presets, svg } = require('../src/
 
 const design = mode => ({ mode, size: 4 });
 
-test('launcher DLL shares the overlay artwork and requires no in-game renderer', () => {
-  const design = normalize({ ...presets['workshop-cross'], mode: 'launcher-dll' });
+test('the overlay crosshair shares the artwork and requires no in-game renderer', () => {
+  const design = normalize({ ...presets['workshop-cross'], mode: 'overlay' });
   const session = crosshairSession(design, true);
-  assert.equal(design.mode, 'launcher-dll');
+  assert.equal(design.mode, 'overlay');
   assert.equal(session.native, null);
   assert.deepEqual(overlayDesign(design, true, session), design);
-  assert.equal(svg(design), svg({ ...design, mode: 'overlay' }));
   assert.equal(overlayDesign(design, false, session), null);
+  // Removed 'launcher-dll' and 'hooks' modes fall back to the overlay window.
+  assert.equal(normalize({ ...presets['workshop-cross'], mode: 'launcher-dll' }).mode, 'overlay');
+  assert.equal(normalize({ ...presets['workshop-cross'], mode: 'hooks' }).mode, 'overlay');
 });
 
 test('the DayZ preset uses a wider horizontal gap in the overlay and ReShade', () => {

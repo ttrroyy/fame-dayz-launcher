@@ -1308,9 +1308,8 @@ function updateCrosshairModeOptions() {
     const mode = option.value;
     option.disabled = crosshairModeLocked ? mode !== selectedMode : mode === 'reshade' && !options.reshadeFix;
   }
-  const external = ['overlay', 'launcher-dll'].includes(crosshairDesign.mode);
+  const external = crosshairDesign.mode === 'overlay';
   show('overlay-admin', !admin && external);
-  show('hooks-warning', crosshairDesign.mode === 'hooks');
   updateOverlayAdmin();
   show('gamebar-setup', crosshairDesign.mode === 'gamebar');
   if (crosshairDesign.mode !== 'gamebar') $('gamebar-setup').open = false;

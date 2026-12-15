@@ -53,7 +53,7 @@
     const invalidLink = error === 'killfeedInvalidLink';
     const linked = Boolean(channel || state?.settings.streamkitLinked);
     const status = directoryBusy ? 'streamkitPending' : (!invalidLink && error) || (disconnected && 'killfeedStreamkitDisconnected') ||
-      (state?.dllError && 'killfeedDllError') || (state?.loadError && 'killfeedLoadError') || (linked && 'killfeedConnected') ||
+      (state?.loadError && 'killfeedLoadError') || (linked && 'killfeedConnected') ||
       (state?.settings.url && (state.settings.enabled ? 'killfeedWaiting' : 'killfeedSaved'));
     const action = linked ? 'killfeedDisconnectStreamKit' : 'killfeedConnectDiscord';
     const setup = $('killfeed-streamkit');

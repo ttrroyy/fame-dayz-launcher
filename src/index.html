@@ -139,10 +139,8 @@
           <label class="option-check"><input id="crosshair-show-in-game" type="checkbox" disabled><span data-text="crosshairShowInGame"></span></label>
           <label><span data-text="crosshairMode"></span><select id="crosshair-mode" aria-describedby="crosshair-mode-lock" disabled>
             <option value="overlay" data-text="crosshairModeOverlay"></option>
-            <option value="launcher-dll" data-text="killfeedDll"></option>
-            <option value="gamebar" data-text="crosshairModeGameBar"></option>
             <option value="reshade" data-text="crosshairModeReshade" disabled></option>
-            <option value="hooks" data-text="crosshairModeHooks"></option>
+            <option value="gamebar" data-text="crosshairModeGameBar"></option>
           </select></label>
           <p id="crosshair-mode-lock" class="muted" data-text="crosshairModeLocked" hidden></p>
           <label><span data-text="crosshairPreset"></span><select id="crosshair-preset">
@@ -160,10 +158,6 @@
           <div id="overlay-admin" class="crosshair-group" hidden>
             <p id="overlay-admin-status" class="muted" role="status"></p>
             <button type="button" id="overlay-admin-enable" data-text="overlayAdminEnable" hidden></button>
-          </div>
-          <div id="hooks-warning" class="crosshair-group" hidden>
-            <p class="muted"><strong data-text="crosshairHooksWarningTitle"></strong></p>
-            <p class="muted" data-text="crosshairHooksWarning"></p>
           </div>
           <details id="gamebar-setup" hidden>
             <summary data-text="gameBarSetup"></summary>
@@ -235,7 +229,6 @@
         <label class="killfeed-mode"><span data-text="crosshairMode"></span>
           <select id="killfeed-mode" disabled>
             <option value="window" data-text="crosshairModeOverlay"></option>
-            <option value="dll" data-text="killfeedDll"></option>
             <option value="gamebar" data-text="crosshairModeGameBar"></option>
           </select>
         </label>

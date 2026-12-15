@@ -4,14 +4,16 @@ const { bounds, defaults, normalize, widgetUrl, sourceUrl, channelLink, shortcut
   alignLatestMessages } = require('../src/killfeed-layout');
 const showKillfeedEmbeds = require('../src/killfeed-embeds');
 
-test('the launcher DLL keeps the same layout through edits and mode changes', () => {
+test('the killfeed keeps the same layout through edits and mode changes', () => {
   const display = { x: -1920, y: 0, width: 1920, height: 1080 };
   const layout = normalize({ width: 37, height: 31, opacity: 48, textScale: 140 });
-  const dll = normalize({ mode: 'dll' }, layout);
-  assert.equal(dll.mode, 'dll');
-  assert.deepEqual(bounds(dll, display), bounds(layout, display));
-  assert.equal(normalize({ opacity: 25 }, dll).mode, 'dll');
-  assert.deepEqual(normalize({ mode: 'window' }, dll), layout);
+  const gamebar = normalize({ mode: 'gamebar' }, layout);
+  assert.equal(gamebar.mode, 'gamebar');
+  assert.deepEqual(bounds(normalize({ mode: 'window' }, gamebar), display), bounds(layout, display));
+  assert.equal(normalize({ opacity: 25 }, gamebar).mode, 'gamebar');
+  assert.deepEqual(normalize({ mode: 'window' }, gamebar), layout);
+  // Removed 'dll' mode falls back to the window overlay.
+  assert.equal(normalize({ mode: 'dll' }, layout).mode, 'window');
 });
 
 test('overlay drag, resize and appearance edits use the same normalized settings as the editor', () => {
