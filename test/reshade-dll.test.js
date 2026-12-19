@@ -53,3 +53,76 @@ test('recovery and ReShade rename preserve foreign destinations', async t => {
   assert.deepEqual(await f.get('dxgi.dll'), reshade);
   assert.deepEqual(await f.get(backup), reshade);
 });
+
+test('ReShade fix renames dxgi.dll to d3d11.dll every time and reports when it is already done', async t => {
+  const { renameReshadeToD3d11 } = require('../src/reshade-dll');
+  const f = await setup(t);
+  await f.put('dxgi.dll', reshade);
+  assert.equal(await renameReshadeToD3d11(f.directory), 'renamed');
+  assert.deepEqual(await f.get('d3d11.dll'), reshade);
+  await assert.rejects(f.get('dxgi.dll'), { code: 'ENOENT' });
+  assert.equal(await renameReshadeToD3d11(f.directory), 'already');
+  assert.deepEqual(await f.get('d3d11.dll'), reshade);
+
+  const newer = Buffer.from('MZ fixture ReShadeVersion\0newer');
+  await f.put('dxgi.dll', newer);
+  assert.equal(await renameReshadeToD3d11(f.directory), 'renamed');
+  assert.deepEqual(await f.get('d3d11.dll'), newer);
+  await assert.rejects(f.get('dxgi.dll'), { code: 'ENOENT' });
+});
+
+test('ReShade fix parks a foreign d3d11.dll instead of deleting it and ignores a foreign dxgi.dll', async t => {
+  const { renameReshadeToD3d11 } = require('../src/reshade-dll');
+  const { readdir } = require('node:fs/promises');
+  const f = await setup(t);
+  await f.put('d3d11.dll', foreign);
+  await f.put('dxgi.dll', reshade);
+  assert.equal(await renameReshadeToD3d11(f.directory), 'renamed');
+  assert.deepEqual(await f.get('d3d11.dll'), reshade);
+  const parked = (await readdir(f.directory)).filter(name => /^d3d11\.dll\.fdzl-\d+\.bak$/u.test(name));
+  assert.equal(parked.length, 1);
+  assert.deepEqual(await f.get(parked[0]), foreign);
+
+  const g = await setup(t);
+  await g.put('dxgi.dll', foreign);
+  assert.equal(await renameReshadeToD3d11(g.directory), 'none');
+  assert.deepEqual(await g.get('dxgi.dll'), foreign);
+});
+
+test('folder comparison accepts only an exact copy plus allowed extras', async t => {
+  const sameTree = require('../src/same-tree');
+  const f = await setup(t);
+  for (const root of ['a', 'b']) {
+    await mkdir(f.file(root + '/sub'), { recursive: true });
+    await f.put(root + '/x.fx', 'one');
+    await f.put(root + '/sub/y.fx', 'two');
+  }
+  assert.equal(await sameTree(f.file('a'), f.file('b')), true);
+  await f.put('b/fdzl_xhair.fx', 'crosshair');
+  assert.equal(await sameTree(f.file('a'), f.file('b')), false);
+  assert.equal(await sameTree(f.file('a'), f.file('b'), ['fdzl_xhair.fx']), true);
+  await f.put('b/sub/y.fx', 'TWO');
+  assert.equal(await sameTree(f.file('a'), f.file('b'), ['fdzl_xhair.fx']), false);
+  await f.put('b/sub/y.fx', 'two');
+  await f.put('a/sub/z.fx', 'new');
+  assert.equal(await sameTree(f.file('a'), f.file('b'), ['fdzl_xhair.fx']), false);
+});
+
+test('BattlEye and shader repair skip an identical install and replace a changed one', async t => {
+  const restoreBattleye = require('../src/battleye-repair');
+  const restoreShaders = require('../src/shaders-repair');
+  const f = await setup(t);
+  const root = path.join(__dirname, '..', 'fix');
+  const signal = new AbortController().signal;
+  assert.equal(await restoreBattleye(f.directory, path.join(root, 'BattlEye.zip'), signal, async () => {}), true);
+  assert.equal(await restoreBattleye(f.directory, path.join(root, 'BattlEye.zip'), signal, async () => {}), false);
+  await f.put('BattlEye/BELauncher.ini', 'changed');
+  assert.equal(await restoreBattleye(f.directory, path.join(root, 'BattlEye.zip'), signal, async () => {}), true);
+  assert.notEqual((await f.get('BattlEye/BELauncher.ini')).toString(), 'changed');
+
+  assert.equal(await restoreShaders(f.directory, path.join(root, 'Shaders.zip'), signal), true);
+  await f.put('reshade-shaders/Shaders/fdzl_xhair.fx', 'crosshair');
+  assert.equal(await restoreShaders(f.directory, path.join(root, 'Shaders.zip'), signal), false);
+  const { readdir } = require('node:fs/promises');
+  assert.deepEqual((await readdir(f.directory)).filter(name => name.startsWith('.fdzl-')), []);
+});

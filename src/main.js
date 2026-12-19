@@ -24,7 +24,7 @@ const { findDayz, validInstall, normalizeInstallPath, startSteamIfNeeded } = req
 const { dayzIsRunning, stopDayz } = require('./game-process');
 const restoreBattleye = require('./battleye-repair');
 const { shaderIsEnabled, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
-const { readDll, isReshadeDll, moveReshadeDll, hasLegacyCrosshair, removeLegacyCrosshair } = require('./reshade-dll');
+const { readDll, isReshadeDll, renameReshadeToD3d11, hasLegacyCrosshair, removeLegacyCrosshair } = require('./reshade-dll');
 const restoreShaders = require('./shaders-repair');
 const nvidia = require('./nvidia-profile').createProfile();
 const { readHotkey, writeHotkey } = require('./reshade-hotkey');
@@ -337,22 +337,18 @@ async function reshadeState(dir) {
   return 'none';
 }
 
+// Only the enabled fix touches the game: ReShade goes to d3d11.dll and FDZL shaders are installed.
+// Turning the fix off leaves the files as they are, because a ReShade dxgi.dll is blocked by BattlEye.
 async function applyReshadeFix(enabled, signal) {
   const gameDirectory = directory;
-  if (!gameDirectory) return;
-  const d3d = path.join(gameDirectory, 'd3d11.dll');
-  const dxgi = path.join(gameDirectory, 'dxgi.dll');
-  await queueCrosshairDll(async () => {
-    const backup = await readDll(path.join(gameDirectory, 'fdzl-reshade-backup.dll'));
-    if (backup) return;
-    const [d3dBytes, dxgiBytes] = await Promise.all([readDll(d3d), readDll(dxgi)]);
-    const original = enabled ? d3dBytes : dxgiBytes;
-    if (!isReshadeDll(original)) return;
-    const target = enabled ? dxgi : d3d;
-    if (enabled ? dxgiBytes : d3dBytes) throw new Error('Не удалось переименовать ReShade: файл ' + target + ' уже занят.');
-    await moveReshadeDll(enabled ? d3d : dxgi, target, original);
+  if (!gameDirectory || !enabled) return null;
+  const dll = await queueCrosshairDll(async () => {
+    if (await readDll(path.join(gameDirectory, 'fdzl-reshade-backup.dll'))) return 'none';
+    return renameReshadeToD3d11(gameDirectory);
   });
-  if (enabled) await restoreShaders(gameDirectory, path.join(crosshairResources(), 'fix', 'Shaders.zip'), signal);
+  signal?.throwIfAborted();
+  const shaders = await restoreShaders(gameDirectory, path.join(crosshairResources(), 'fix', 'Shaders.zip'), signal);
+  return { dll, shaders };
 }
 
 function shaderGeometry(design) {
@@ -504,8 +500,10 @@ async function startGame(server, modIds, password, signal) {
 
   if (launchOptions.reshadeFix) {
     launchProgress('reshadeFixing');
-    await applyReshadeFix(true, signal);
-    launchProgress('reshadeFixed');
+    const fixed = await applyReshadeFix(true, signal);
+    if (fixed?.dll === 'renamed') launchProgress('reshadeDllRenamed');
+    else if (fixed?.dll === 'already') launchProgress('reshadeDllAlready');
+    launchProgress(fixed?.shaders === false ? 'reshadeAlreadyFixed' : 'reshadeFixed');
   }
   signal.throwIfAborted();
 
@@ -515,9 +513,9 @@ async function startGame(server, modIds, password, signal) {
 
   if (launchOptions.repairBattleye) {
     launchProgress('repairingBattleye');
-    await restoreBattleye(directory, path.join(crosshairResources(), 'fix', 'BattlEye.zip'),
+    const replaced = await restoreBattleye(directory, path.join(crosshairResources(), 'fix', 'BattlEye.zip'),
       signal, async () => { if (await dayzIsRunning(true)) throw new Error('DayZ уже запускается.'); });
-    launchProgress('battleyeRestored');
+    launchProgress(replaced ? 'battleyeRestored' : 'battleyeAlreadyRestored');
     signal.throwIfAborted();
   }
 

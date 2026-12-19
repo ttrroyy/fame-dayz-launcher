@@ -2,6 +2,7 @@ const { execFile } = require('node:child_process');
 const { lstat, mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { promisify } = require('node:util');
+const sameTree = require('./same-tree');
 
 const exec = promisify(execFile);
 
@@ -26,6 +27,8 @@ async function restoreBattleye(directory, archive, signal, checkStopped) {
     const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
     await exec(tar, ['-xf', localZip, '-C', temporary], { windowsHide: true, signal });
     const current = await directoryEntry(installed);
+    // Already our files byte for byte: leave them alone.
+    if (current?.isDirectory() && !current.isSymbolicLink() && await sameTree(extracted, installed, [])) return false;
     if (current && (!current.isDirectory() || current.isSymbolicLink())) {
       throw new Error('Папка BattlEye не является обычной папкой DayZ.');
     }

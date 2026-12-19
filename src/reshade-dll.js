@@ -58,6 +58,25 @@ async function moveReshadeDll(file, target, expected) {
   await removeMatching(file, expected);
 }
 
+// ReShade must load as d3d11.dll: BattlEye blocks a ReShade dxgi.dll. Renames dxgi.dll to d3d11.dll
+// on every call, replacing an older ReShade d3d11.dll and parking any other d3d11.dll beside it.
+async function renameReshadeToD3d11(directory) {
+  const d3d = path.join(directory, 'd3d11.dll');
+  const dxgi = path.join(directory, 'dxgi.dll');
+  const [d3dBytes, dxgiBytes] = await Promise.all([readDll(d3d), readDll(dxgi)]);
+  if (!isReshadeDll(dxgiBytes)) return isReshadeDll(d3dBytes) ? 'already' : 'none';
+  if (d3dBytes?.equals(dxgiBytes)) {
+    await removeMatching(dxgi, dxgiBytes);
+    return 'renamed';
+  }
+  if (d3dBytes) {
+    if (isReshadeDll(d3dBytes)) await removeMatching(d3d, d3dBytes);
+    else await moveReshadeDll(d3d, path.join(directory, 'd3d11.dll.fdzl-' + Date.now() + '.bak'), d3dBytes);
+  }
+  await moveReshadeDll(dxgi, d3d, dxgiBytes);
+  return 'renamed';
+}
+
 async function hasLegacyCrosshair(directory) {
   for (const name of ['d3d11.dll', 'dxgi.dll', 'fdzl_crosshair.dll']) {
     if (isOldCrosshair(await readDll(path.join(directory, name)))) return true;
@@ -98,4 +117,4 @@ async function removeLegacyCrosshair(directory) {
   }
 }
 
-module.exports = { readDll, isReshadeDll, moveReshadeDll, hasLegacyCrosshair, removeLegacyCrosshair };
+module.exports = { readDll, isReshadeDll, moveReshadeDll, renameReshadeToD3d11, hasLegacyCrosshair, removeLegacyCrosshair };
