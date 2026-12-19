@@ -123,11 +123,11 @@ details:not([open]) > :is(.launch-popover, .language-menu) { display: none; }
 }
 [data-icon="stop"] { mask: url('stop.svg') no-repeat center / 16px 16px; }
 [data-icon="steam"] { mask: url('steam-workshop.svg') no-repeat center / 16px 16px; mask-mode: luminance; background: #fff; }
-/* Server state badges share one 12 x 13 px drawing inside a 16 px box; the 2 px side padding is
-   pulled back so they sit flush with the flag below. */
+/* Server state badges share one 14 x 13 px drawing inside an 18 x 16 px box; the 2 px side padding
+   is pulled back so they sit flush with the flag below. */
 .server-badge {
-  display: inline-block; width: 16px; height: 16px; margin: 0 3px 0 -2px; vertical-align: -3px;
-  background: #fff; mask: center / 16px 16px no-repeat;
+  display: inline-block; width: 18px; height: 16px; margin: 0 3px 0 -2px; vertical-align: -3px;
+  background: #fff; mask: center / 18px 16px no-repeat;
 }
 .server-badge.lock { mask-image: url('lock.svg'); }
 .server-badge.network-offline { mask-image: url('network-offline.svg'); }
