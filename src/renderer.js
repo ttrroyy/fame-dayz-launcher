@@ -155,8 +155,7 @@ const measuredPing = row => !row.offline && (row.pingSource === 'udp' || row.pin
   Number.isFinite(row.ping) && row.ping >= 0 && Number.isFinite(row.pingCheckedAt);
 const pingKey = row => row.id + '/' + row.queryPort;
 function serverTitle(row) {
-  // Many servers prefix their name with "- " or spaces to climb Steam's alphabetical list; show it without them.
-  const name = (row.name || '').replace(/\p{Cc}/gu, '').replace(/^[\s\-\u2010-\u2015\u2212\u00b7\u2022]+/u, '').trim();
+  const name = (row.name || '').replace(/\p{Cc}/gu, '').trim();
   return name.replace(/[\p{Cf}\s]/gu, '') ? name : row.id;
 }
 const withMeasuredPing = row => {
@@ -315,10 +314,9 @@ function updateServerList(anchor, remainder = 0) {
       if ((first === null) !== (second === null)) return first === null ? 1 : -1;
       order = (first ?? 0) - (second ?? 0);
     } else {
-      order = sort === 'name' ? collator.compare(serverTitle(a), serverTitle(b)) :
-        sort === 'map' ? collator.compare(a[sort], b[sort]) : score(a, sort) - score(b, sort);
+      order = sort === 'name' || sort === 'map' ? collator.compare(a[sort], b[sort]) : score(a, sort) - score(b, sort);
     }
-    return (descending ? -order : order) || collator.compare(serverTitle(a), serverTitle(b)) || a.id.localeCompare(b.id);
+    return (descending ? -order : order) || collator.compare(a.name, b.name) || a.id.localeCompare(b.id);
   });
   if (anchor) {
     const index = visibleRows.findIndex(row => row.id === anchor);
@@ -399,8 +397,7 @@ function serverRow(server) {
   star.dataset.key = 'favorite';
   star.setAttribute('aria-pressed', String(favorites.has(server.id)));
   row.insertCell().append(star);
-  const shownName = serverTitle(server);
-  const name = button('', shownName + ' · ' + server.id, () => openServer(server), 'row-name');
+  const name = button('', server.name + ' · ' + server.id, () => openServer(server), 'row-name');
   name.dataset.key = 'name';
   const title = document.createElement('strong');
   title.classList.toggle('server-dim', Boolean(server.offline || server.password));
@@ -416,12 +413,12 @@ function serverRow(server) {
     lock.title = tr('serverPassword');
     title.append(lock);
   }
-  title.append(shownName);
+  title.append(server.name);
   const sub = document.createElement('small');
   const names = (modSummaries.get(server.id)?.names || server.modNames || []).filter(Boolean);
   addFlagAndText(sub, server.country,
     [server.id, server.offline ? tr('cachedServer') : '', names.join(', ')].filter(Boolean).join(' · '));
-  name.title = shownName + ' · ' + sub.textContent;
+  name.title = server.name + ' · ' + sub.textContent;
   name.append(title, sub);
   row.insertCell().append(name);
   cell(row, played[server.id] ? dateFormat.format(played[server.id]) : '—', 'muted');
