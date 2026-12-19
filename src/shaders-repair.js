@@ -2,6 +2,7 @@ const { execFile } = require('node:child_process');
 const { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { promisify } = require('node:util');
+const sameTree = require('./same-tree');
 
 const exec = promisify(execFile);
 
@@ -27,6 +28,8 @@ async function restoreShaders(directory, archive, signal) {
     const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
     await exec(tar, ['-xf', localZip, '-C', temporary], { windowsHide: true, signal });
     const current = await directoryEntry(target);
+    // Already our files byte for byte: leave them alone.
+    if (current?.isDirectory() && !current.isSymbolicLink() && await sameTree(extracted, target, ['fdzl_xhair.fx'])) return false;
     if (current && (!current.isDirectory() || current.isSymbolicLink())) {
       throw new Error('Папка Shaders не является обычной папкой.');
     }

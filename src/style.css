@@ -121,13 +121,17 @@ details:not([open]) > :is(.launch-popover, .language-menu) { display: none; }
   background: linear-gradient(currentColor 0 0) 4px center / 2px 10px no-repeat,
               linear-gradient(currentColor 0 0) 10px center / 2px 10px no-repeat;
 }
-[data-icon="stop"] { mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3.8' y='3.8' width='8.4' height='8.4' rx='1.1'/%3E%3C/svg%3E") no-repeat center / 16px 16px; }
+[data-icon="stop"] { mask: url('stop.svg') no-repeat center / 16px 16px; }
 [data-icon="steam"] { mask: url('steam-workshop.svg') no-repeat center / 16px 16px; mask-mode: luminance; background: #fff; }
-.network-offline {
-  display: inline-block; vertical-align: -3px; margin-right: 5px; width: 16px; height: 16px;
-  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23efa099' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M1 5Q8 -1 15 5M3 8Q6 5 10 6M5 11Q6 10 7 10M7 13h.2M10 10l4 4m0 -4l-4 4'/%3E%3C/svg%3E");
+/* Server state badges share one 12 x 13 px drawing inside a 16 px box; the 2 px side padding is
+   pulled back so they sit flush with the flag below. */
+.server-badge {
+  display: inline-block; width: 16px; height: 16px; margin: 0 3px 0 -2px; vertical-align: -3px;
+  background: #fff; mask: center / 16px 16px no-repeat;
 }
-.lock { margin-right: 5px; vertical-align: -3px; color: #aeb0ba; }
+.server-badge.lock { mask-image: url('lock.svg'); }
+.server-badge.network-offline { mask-image: url('network-offline.svg'); }
+.row-name strong.server-dim { color: var(--muted); }
 .tabs { flex: none; display: flex; gap: 17px; padding: 0 14px; border-bottom: 1px solid var(--edge); background: var(--base); }
 .tabs button { border: 0; border-radius: 0; border-bottom: 2px solid transparent; padding: 0 3px; min-height: 48px; font-size: 22px; color: var(--muted); background: transparent; }
 .tabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: #d4d4d8; }
@@ -444,6 +448,10 @@ dialog form { display: grid; gap: 12px; }
 .threads-row input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 #profile-controls-status:empty { display: none; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 15px 0; }
+/* Both labels share one grid cell, so the button keeps the width of the longer one and never jumps. */
+.update-button { display: inline-grid; place-items: center; place-content: center; }
+.update-button > span { grid-area: 1 / 1; }
+.update-button > .label-off { visibility: hidden; }
 #update-status { margin-bottom: 12px; }
 #update-status:empty { display: none; }
 #release-history article { border-top: 1px solid var(--edge); padding-top: 13px; }

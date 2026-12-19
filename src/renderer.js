@@ -61,6 +61,7 @@ const cachedHistory = storage('fdzl-release-history', []);
 let releaseHistory = Array.isArray(cachedHistory) ? cachedHistory.filter(entry =>
   typeof entry?.version === 'string' && typeof entry.notes === 'string') : [];
 let checkingUpdates = false;
+let installingUpdate = false;
 let refreshing = false;
 let catalogPartial = false;
 let steamReadyDuringRefresh = false;
@@ -399,16 +400,16 @@ function serverRow(server) {
   const name = button('', server.name + ' · ' + server.id, () => openServer(server), 'row-name');
   name.dataset.key = 'name';
   const title = document.createElement('strong');
+  title.classList.toggle('server-dim', Boolean(server.offline || server.password));
   if (server.offline) {
     const offline = document.createElement('span');
-    offline.className = 'network-offline';
+    offline.className = 'server-badge network-offline';
     offline.title = tr('cachedServer');
     title.append(offline);
   }
   if (server.password) {
     const lock = document.createElement('span');
-    lock.className = 'icon lock';
-    lock.dataset.icon = 'lock';
+    lock.className = 'server-badge lock';
     lock.title = tr('serverPassword');
     title.append(lock);
   }
@@ -1780,8 +1781,17 @@ function renderUpdates() {
   label('update-status', checkingUpdates ? tr('updatesWorking') : !updateResult ? '' : !updateResult.latest ?
     tr('updateUnavailable') : updateResult.available ? tr('updateAvailable', updateResult.latest) :
       tr('latestVersion', updateResult.current));
-  $('download-update').disabled = checkingUpdates || !updateResult?.available;
-  $('updates').classList.toggle('has-update', Boolean(updateResult?.available));
+  const available = Boolean(updateResult?.available);
+  const control = $('download-update');
+  const [check, upgrade] = control.children;
+  // The hidden label still reserves its width: a placeholder version keeps the size stable before a release is known.
+  upgrade.textContent = tr('updateTo', available ? updateResult.latest : '0.00.00');
+  check.classList.toggle('label-off', available);
+  upgrade.classList.toggle('label-off', !available);
+  control.classList.toggle('primary', available);
+  control.setAttribute('aria-label', available ? upgrade.textContent : check.textContent);
+  control.disabled = installingUpdate;
+  $('updates').classList.toggle('has-update', available);
 }
 
 for (const control of document.querySelectorAll('[data-window]')) control.onclick = () => api.window(control.dataset.window);
@@ -1885,14 +1895,20 @@ $('updates').onclick = () => {
 $('open-releases').onclick = () => api.openReleases().catch(error => label('update-status', readable(error)));
 $('download-update').onclick = async event => {
   const control = event.currentTarget;
-  if (!updateResult?.downloadAvailable) return $('open-releases').click();
+  if (!updateResult?.available) return checkUpdates(true);
+  if (!updateResult.downloadAvailable) return $('open-releases').click();
+  installingUpdate = true;
   control.disabled = true;
   label('update-status', tr('updateInstalling'));
   try { await api.downloadUpdate(); }
-  catch (error) { label('update-status', readable(error)); control.disabled = false; }
+  catch (error) {
+    label('update-status', readable(error));
+    installingUpdate = false;
+    control.disabled = false;
+  }
 };
-async function checkUpdates() {
-  if (checkingUpdates || Date.now() < nextUpdateCheck) return;
+async function checkUpdates(force = false) {
+  if (checkingUpdates || !force && Date.now() < nextUpdateCheck) return;
   checkingUpdates = true;
   renderUpdates();
   try {
