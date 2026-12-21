@@ -257,6 +257,11 @@ function createKillfeed(file, foregroundGame, notify, parent, language = () => '
   async function connectDirectory() {
     if (settings.streamkitDisconnected) await enqueue(() => save({ streamkitDisconnected: false }));
     if (stopped) return [];
+    // A page without servers is opened again on every click: do not leave the previous one hidden.
+    const previous = setup;
+    setup = undefined;
+    previous?.destroy();
+    channels.clear();
     const current = setup = new BrowserWindow({
       show: false, skipTaskbar: true,
       webPreferences: { session: overlaySession(), sandbox: true, contextIsolation: true,

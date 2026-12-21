@@ -35,4 +35,4 @@ function launchElevated(file, args, cwd, onExit) {
   }));
 }
 
-module.exports = launchElevated;
+module.exports = { launchElevated, windowsArgument };

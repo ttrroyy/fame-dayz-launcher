@@ -18,9 +18,10 @@ async function readReference() {
   if (saved && Date.now() < validUntil) return saved;
   try {
     const response = await fetch(URL, { signal: AbortSignal.timeout(8000) });
-    if (!response.ok) return [];
+    // Keep the last good list: an empty one would mark its servers as offline.
+    if (!response.ok) return saved ?? [];
     const { result } = await response.json();
-    if (!Array.isArray(result)) return [];
+    if (!Array.isArray(result)) return saved ?? [];
     saved = result.flatMap(row => {
       const ip = row?.endpoint?.ip;
       const port = row?.gamePort;
@@ -50,7 +51,7 @@ async function readReference() {
     validUntil = Date.now() + 60_000;
     return saved;
   } catch {
-    return [];
+    return saved ?? [];
   }
 }
 

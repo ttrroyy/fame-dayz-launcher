@@ -138,6 +138,7 @@ FunctionEnd
         Delete "$INSTDIR\resources\fix\fdzl_killfeed.dll"
         Delete "$INSTDIR\resources\fix\fdzl_inject.exe"
         Delete "$INSTDIR\resources\fix\Shaders.zip"
+        Delete "$INSTDIR\resources\fix\ReShade_Setup_6.3.3.exe"
         RMDir "$INSTDIR\resources\fix"
       ${EndIf}
       !insertmacro FdzlDirectory "$INSTDIR\resources\gamebar-widget"

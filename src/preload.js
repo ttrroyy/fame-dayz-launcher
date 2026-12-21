@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('fdzl', {
   setInstallation: (directory, options) => request('set-installation', directory, options),
   catalog: () => request('catalog'),
   onCatalogProgress: callback => ipcRenderer.on('catalog-progress', (_event, rows) => callback(rows)),
-  cachedCatalog: () => request('cached-catalog'),
+  cachedCatalog: wanted => request('cached-catalog', wanted),
   onSteamReady: callback => ipcRenderer.on('steam-ready', () => callback()),
   mods: id => request('mods', id),
   modSummary: ids => request('mod-summary', ids),

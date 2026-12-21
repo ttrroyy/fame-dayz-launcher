@@ -55,4 +55,14 @@ async function writeHotkey(directory, key) {
   return () => previous === null ? rm(file, { force: true }) : writeConfig(file, previous);
 }
 
-module.exports = { readHotkey, writeHotkey };
+// A reinstalled ReShade comes with its own ReShade.ini and the default key: put the saved one back.
+// The file is left alone when the key already matches, so modifiers chosen in ReShade survive.
+async function restoreHotkey(directory, key) {
+  const text = await readConfig(path.join(directory, 'ReShade.ini'));
+  const saved = text?.match(inputSection)?.[2]?.match(/^[ \t]*KeyOverlay[ \t]*=[ \t]*(\d+)/imu)?.[1];
+  if (saved !== undefined && Number(saved) === key) return false;
+  await writeHotkey(directory, key);
+  return true;
+}
+
+module.exports = { readHotkey, writeHotkey, restoreHotkey };

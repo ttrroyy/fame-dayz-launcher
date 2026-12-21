@@ -126,3 +126,31 @@ test('BattlEye and shader repair skip an identical install and replace a changed
   const { readdir } = require('node:fs/promises');
   assert.deepEqual((await readdir(f.directory)).filter(name => name.startsWith('.fdzl-')), []);
 });
+
+test('ReShade 6.3.3 installs from the bundled setup and is removed without touching settings or other files', async t => {
+  const { createHash } = require('node:crypto');
+  const { installReshade, uninstallReshade } = require('../src/reshade-install');
+  const fix = path.join(__dirname, '..', 'fix');
+  const f = await setup(t);
+  await f.put('d3d11.dll', foreign);
+  assert.equal(await installReshade(f.directory, fix), true);
+  assert.equal(createHash('sha256').update(await f.get('d3d11.dll')).digest('hex'),
+    'addd7847855ad1213d3f22ee9ffe9752a424a290f5ac52160f9d4f783201162f');
+  const { readdir } = require('node:fs/promises');
+  const parked = (await readdir(f.directory)).filter(name => name.endsWith('.bak'));
+  assert.equal(parked.length, 1);
+  assert.deepEqual(await f.get(parked[0]), foreign);
+  assert.match(await readFile(f.file('ReShade.ini'), 'utf8'), /KeyOverlay=36/u);
+  assert.ok((await readdir(f.file('reshade-shaders/Shaders'))).length > 10);
+  assert.equal(await installReshade(f.directory, fix), false);
+
+  await f.put('ReShade.ini', 'mine');
+  await f.put('ReShade.log', 'log');
+  await f.put('dxgi.dll', foreign);
+  await uninstallReshade(f.directory);
+  await assert.rejects(f.get('d3d11.dll'), { code: 'ENOENT' });
+  await assert.rejects(f.get('ReShade.log'), { code: 'ENOENT' });
+  assert.deepEqual(await f.get('dxgi.dll'), foreign);
+  assert.equal(await installReshade(f.directory, fix), true);
+  assert.equal(await readFile(f.file('ReShade.ini'), 'utf8'), 'mine');
+});

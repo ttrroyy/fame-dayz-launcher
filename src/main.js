@@ -26,12 +26,14 @@ const restoreBattleye = require('./battleye-repair');
 const { shaderIsEnabled, writeReshadeCrosshair, updateReshadeCrosshair, removeReshadeCrosshair } = require('./crosshair-reshade');
 const { readDll, isReshadeDll, renameReshadeToD3d11, hasLegacyCrosshair, removeLegacyCrosshair } = require('./reshade-dll');
 const restoreShaders = require('./shaders-repair');
+const { installReshade, uninstallReshade } = require('./reshade-install');
 const nvidia = require('./nvidia-profile').createProfile();
-const { readHotkey, writeHotkey } = require('./reshade-hotkey');
-const { catalogWithReference, endpoint, filterCatalog, launchArguments, launchParameters, titleKey } = require('./domain');
+const { readHotkey, writeHotkey, restoreHotkey } = require('./reshade-hotkey');
+const { catalogWithReference, endpoint, filterCatalog, keepSaved, launchArguments, launchParameters, stampSeen, titleKey } = require('./domain');
 const { readReference } = require('./reference');
 const country = require('./country');
-const launchElevated = require('./admin');
+const { launchElevated } = require('./admin');
+const { launchUnelevated } = require('./unelevated');
 const { findRelease, launchUpdate, releasesUrl } = require('./updates');
 const { pingServer } = require('./ping');
 const strings = require('./i18n');
@@ -338,6 +340,7 @@ async function reshadeState(dir) {
 }
 
 // Only the enabled fix touches the game: ReShade goes to d3d11.dll and FDZL shaders are installed.
+// Without ReShade in the game folder there is nothing to fix, so no shaders are written.
 // Turning the fix off leaves the files as they are, because a ReShade dxgi.dll is blocked by BattlEye.
 async function applyReshadeFix(enabled, signal) {
   const gameDirectory = directory;
@@ -347,6 +350,7 @@ async function applyReshadeFix(enabled, signal) {
     return renameReshadeToD3d11(gameDirectory);
   });
   signal?.throwIfAborted();
+  if (dll === 'none') return { dll, shaders: false };
   const shaders = await restoreShaders(gameDirectory, path.join(crosshairResources(), 'fix', 'Shaders.zip'), signal);
   return { dll, shaders };
 }
@@ -356,7 +360,7 @@ function shaderGeometry(design) {
 }
 
 async function writeSelectedShader(design, enabled) {
-  if (launchOptions.reshadeFix) {
+  if (launchOptions.reshadeFix && await reshadeState() !== 'none') {
     await writeReshadeCrosshair(directory, shaderGeometry(design), enabled && design.mode === 'reshade');
   }
   else await removeReshadeCrosshair(directory);
@@ -501,11 +505,20 @@ async function startGame(server, modIds, password, signal) {
   if (launchOptions.reshadeFix) {
     launchProgress('reshadeFixing');
     const fixed = await applyReshadeFix(true, signal);
-    if (fixed?.dll === 'renamed') launchProgress('reshadeDllRenamed');
-    else if (fixed?.dll === 'already') launchProgress('reshadeDllAlready');
-    launchProgress(fixed?.shaders === false ? 'reshadeAlreadyFixed' : 'reshadeFixed');
+    if (!fixed || fixed.dll === 'none') launchProgress('reshadeMissing');
+    else {
+      launchProgress(fixed.dll === 'renamed' ? 'reshadeDllRenamed' : 'reshadeDllAlready');
+      launchProgress(fixed.shaders ? 'reshadeFixed' : 'reshadeAlreadyFixed');
+    }
   }
   signal.throwIfAborted();
+
+  if (launchOptions.reshadeHotkey !== undefined && await reshadeState() !== 'none') {
+    await restoreHotkey(directory, launchOptions.reshadeHotkey).then(applied => {
+      if (applied) launchProgress('reshadeHotkeyApplied');
+    }, error => launchProgress('reshadeHotkeyFailed', error.message));
+    signal.throwIfAborted();
+  }
 
   await writeSelectedShader(crosshair, crosshairEnabled)
     .catch(error => launchProgress('reshadeRestoreFailed', error.message));
@@ -550,6 +563,8 @@ async function startGame(server, modIds, password, signal) {
 async function spawnGame(executable, args) {
   if (launchOptions.runAsAdmin) {
     await launchElevated(executable, args, directory, () => {});
+  } else if (desktop.isAdmin()) {
+    launchUnelevated(executable, args, directory, { hide: true });
   } else {
     const child = spawn(executable, args, { cwd: directory, detached: true, stdio: 'ignore', windowsHide: true });
     await new Promise((resolve, reject) => {
@@ -749,7 +764,7 @@ async function syncGameBar() {
   try {
     do {
       gameBarDirty = false;
-      const design = gameBarTimer ? crosshair : null;
+      const design = gameBarTimer && crosshair.mode === 'gamebar' ? crosshair : null;
       await gameBar.update(design, Boolean(design?.mode === 'gamebar' && !gameCrosshair?.native && desktop.dayzCenter()));
     } while (gameBarDirty);
   } catch (error) {
@@ -855,7 +870,7 @@ function handle(channel, fn) {
     try {
       return { value: await fn(...args) };
     } catch (error) {
-      return { error: error.message };
+      return { error: error?.message || String(error) };
     }
   });
 }
@@ -981,7 +996,7 @@ app.whenReady().then(async () => {
     const previousAdmin = Boolean(launchOptions.launcherAdmin);
     launchOptions = { ...launchOptions, launcherAdmin: true };
     await mkdir(path.dirname(configPath()), { recursive: true });
-    await writeFile(configPath(), JSON.stringify({ directory, launchOptions }), 'utf8');
+    await replaceCrosshairFile(configPath(), JSON.stringify({ directory, launchOptions }));
     allowClose = true;
     if (await elevateLauncher()) {
       app.quit();
@@ -989,7 +1004,7 @@ app.whenReady().then(async () => {
     }
     allowClose = false;
     launchOptions = { ...launchOptions, launcherAdmin: previousAdmin };
-    await writeFile(configPath(), JSON.stringify({ directory, launchOptions }), 'utf8').catch(() => {});
+    await replaceCrosshairFile(configPath(), JSON.stringify({ directory, launchOptions })).catch(() => {});
     throw new Error(strings.launcherAdminFailed[language]);
   });
   handle('display-modes', desktop.displayChoices);
@@ -1045,11 +1060,12 @@ app.whenReady().then(async () => {
     return result.filePaths[0] || null;
   });
   const catalogFile = path.join(app.getPath('userData'), 'fdzl-catalog.json');
-  handle('cached-catalog', async () => {
+  handle('cached-catalog', async wanted => {
     if (catalog.size) return [...catalog.values()].map(({ workshopMods, mods, ...row }) => row);
+    const keep = new Set(Array.isArray(wanted) ? wanted : []);
     const cached = await readFile(catalogFile, 'utf8').then(JSON.parse).catch(() => []);
     if (catalog.size) return [...catalog.values()].map(({ workshopMods, mods, ...row }) => row);
-    return selectCatalog(Array.isArray(cached) ? cached.filter(row => typeof row?.id === 'string')
+    return selectCatalog(Array.isArray(cached) ? cached.filter(row => typeof row?.id === 'string' && keepSaved(row, keep))
       .map(row => ({ ...row, provisional: true, ping: null, pingSource: undefined })) : []);
   });
   handle('set-installation', (input, options) => queueCrosshairSettings(async () => {
@@ -1086,23 +1102,27 @@ app.whenReady().then(async () => {
       reshadeFix: options?.reshadeFix === true,
       reshadeHotkey: hotkey ?? launchOptions.reshadeHotkey,
       scriptDebug: options?.scriptDebug === true, runAsAdmin: options?.runAsAdmin === true };
+    const reshadeInstalled = typeof options?.reshadeInstalled === 'boolean' ? options.reshadeInstalled : undefined;
+    if (reshadeInstalled === false) nextOptions.reshadeFix = false;
     const nextCrosshair = availableDesign(crosshair, nextOptions.reshadeFix);
     if (nextCrosshair !== crosshair && await gameFilesInUse()) {
       throw new Error(strings.crosshairModeLocked[0]);
     }
     await mkdir(path.dirname(configPath()), { recursive: true });
-    if (hotkey !== undefined || typeof options?.dayzControls?.lean === 'boolean' || typeof options?.dayzControls?.mouse === 'boolean') {
+    if (hotkey !== undefined || reshadeInstalled !== undefined || typeof options?.dayzControls?.lean === 'boolean' || typeof options?.dayzControls?.mouse === 'boolean') {
       await requireGameStopped();
     }
     await saveProfileControls(profileFolder, profileUser, path.join(app.getPath('userData'), 'dayz-profile-backup.json'),
       options?.dayzControls, async () => {
+        if (reshadeInstalled === true) await installReshade(normalized, path.join(crosshairResources(), 'fix'));
+        else if (reshadeInstalled === false) await uninstallReshade(normalized);
         const restoreHotkey = hotkey === undefined ? null : await writeHotkey(normalized, hotkey);
         try {
           if (nvidiaChange !== undefined) {
             nvidia.apply(nvidiaChange);
             nextOptions.nvidia = { latency: nvidiaChange.smooth ? 2 : nvidiaChange.latency, smooth: nvidiaChange.smooth };
           }
-          await writeFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }), 'utf8');
+          await replaceCrosshairFile(configPath(), JSON.stringify({ directory: normalized, launchOptions: nextOptions }));
         } catch (error) {
           await restoreHotkey?.();
           throw error;
@@ -1117,11 +1137,11 @@ app.whenReady().then(async () => {
     directory = normalized;
     if (modeChanged) {
       crosshair = nextCrosshair;
-      await writeFile(crosshairFile, JSON.stringify(crosshair), 'utf8')
+      await replaceCrosshairFile(crosshairFile, JSON.stringify(crosshair))
         .catch(error => console.warn('FDZL crosshair:', error.message));
     }
     const crosshairNotice = fixChanged || enabledChanged || modeChanged ? await updateCrosshairSession(previous, fixChanged) : '';
-    return { directory, launchOptions, crosshairNotice };
+    return { directory, launchOptions, crosshairNotice, reshadeState: await reshadeState().catch(() => null) };
   }));
 
   handle('catalog', () => {
@@ -1167,7 +1187,7 @@ app.whenReady().then(async () => {
         if (result.rows.length && rows.some(row => !row.offline)) {
           await writeFile(catalogFile + '.tmp', JSON.stringify(rows.map(row => {
             const mods = row.modded && cachedMods(catalog.get(row.id));
-            return mods ? { ...row, workshopMods: mods } : row;
+            return stampSeen(mods ? { ...row, workshopMods: mods } : row);
           })), 'utf8')
             .then(() => rename(catalogFile + '.tmp', catalogFile)).catch(() => {});
         }
@@ -1359,11 +1379,14 @@ app.whenReady().then(async () => {
   await queueCrosshairSettings(async () => {
     if (!await gameFilesInUse()) await restoreCrosshairDll();
   });
-  startSteamIfNeeded().then(async started => {
-    if (!started || !directory) return;
-    for (let attempt = 0; attempt < 30; attempt++) {
+  // Steam must not inherit the launcher's administrator rights either: games started by it would get them.
+  startSteamIfNeeded(desktop.isAdmin() ? launchUnelevated : undefined).then(async started => {
+    if (!directory) return;
+    // Steam can take minutes to update or wait for a login, also when it was already starting before FDZL.
+    for (let attempt = 0; attempt < 150; attempt++) {
       await sleep(2000);
       if (window.isDestroyed()) return;
+      if (!attempt && !started && steam) return;
       try {
         getSteam();
         window.webContents.send('steam-ready');

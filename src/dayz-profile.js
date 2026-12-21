@@ -103,9 +103,10 @@ async function saveProfileControls(folder, username, backupFile, desired, saveSe
   if (!keys.length) return saveSettings();
   const profiles = await readProfiles(folder, username);
   const backup = await readFile(backupFile, 'utf8').then(JSON.parse).catch(error => {
-    if (error.code === 'ENOENT') return {};
+    // A damaged backup only loses the previous values; it must not block the settings.
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return {};
     throw error;
-  });
+  }) ?? {};
   const changes = [];
   for (const key of keys) {
     const profile = profiles[key];
