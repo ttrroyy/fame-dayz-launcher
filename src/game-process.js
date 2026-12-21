@@ -40,6 +40,10 @@ function isDayzProcess(pid) {
   return processes().some(process => process.pid === pid && process.name === gameImage);
 }
 
+function dayzPids() {
+  return new Set(processes().map(process => process.pid));
+}
+
 function dayzGamePid() {
   return processes().find(process => process.name === gameImage)?.pid ?? null;
 }
@@ -66,25 +70,38 @@ async function stopDayz(directory, launching = false) {
   let stopped = false;
   let attempts = 0;
   let quietPolls = 0;
+  // A terminated game stays in the process list until Windows frees its memory. Wait for it
+  // instead of reporting that access was denied.
+  const ending = new Set();
+  let deadline = Infinity;
   // The launcher can hand off to the game between two process snapshots; BattlEye may take
   // several seconds to spawn dayz_x64 after DayZ_BE launches, so wait longer when stopping a launch.
   const requiredQuietPolls = launching ? 60 : 7;
-  while (attempts < 8) {
+  while (attempts < 8 && Date.now() < deadline) {
     let remaining = false;
+    let denied = false;
     const found = processes().sort((a, b) => Number(a.name !== launcherImage) - Number(b.name !== launcherImage));
     for (const game of found) {
       const result = stopOne(game, images.get(game.name));
       if (result === 'other') continue;
+      if (result === 'terminated' && !ending.has(game.pid)) {
+        ending.add(game.pid);
+        deadline = Date.now() + 15_000;
+      }
       stopped ||= result === 'terminated';
+      denied ||= !ending.has(game.pid);
       remaining = true;
     }
     if (remaining) {
-      attempts++;
+      if (denied) attempts++;
       quietPolls = 0;
-    } else if (!launching && !stopped || ++quietPolls >= requiredQuietPolls) return stopped;
+    } else {
+      deadline = Infinity;
+      if (!launching && !stopped || ++quietPolls >= requiredQuietPolls) return stopped;
+    }
     await sleep(100);
   }
   throw new Error('Windows не завершила один из процессов DayZ. Если игра запущена от администратора, откройте FDZL с теми же правами.');
 }
 
-module.exports = { dayzIsRunning, isDayzProcess, dayzGamePid, stopDayz };
+module.exports = { dayzIsRunning, isDayzProcess, dayzPids, dayzGamePid, stopDayz };

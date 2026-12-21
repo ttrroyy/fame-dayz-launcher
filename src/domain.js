@@ -38,6 +38,15 @@ function queueSize(tags) {
   return Number(tags.match(/(?:^|,)\s*lqs(\d{1,6})(?=\s*(?:,|$))/iu)?.[1] || 0);
 }
 
+// Offline servers stay in the saved catalog for a few days, then only if the user needs them.
+const offlineKeepMs = 3 * 24 * 60 * 60_000;
+function stampSeen(row, now = Date.now()) {
+  return { ...row, lastSeen: row.offline ? row.lastSeen ?? now : now };
+}
+function keepSaved(row, wanted, now = Date.now()) {
+  return !row.offline || wanted.has(row.id) || !(now - row.lastSeen > offlineKeepMs);
+}
+
 function mergeServer(servers, server) {
   const id = endpoint(server.ip, server.port);
   const previous = servers.get(id);
@@ -188,5 +197,5 @@ function launchArguments(server, modPaths, password, options = { splash: true })
 }
 
 module.exports = {
-  endpoint, formatVersion, classify, queueSize, mergeServer, titleKey, referenceTargets, filterCatalog, catalogWithReference, decodeMods, launchArguments, launchParameters,
+  endpoint, stampSeen, keepSaved, formatVersion, classify, queueSize, mergeServer, titleKey, referenceTargets, filterCatalog, catalogWithReference, decodeMods, launchArguments, launchParameters,
 };

@@ -1,5 +1,5 @@
 const koffi = require('koffi');
-const { isDayzProcess } = require('./game-process');
+const { isDayzProcess, dayzPids } = require('./game-process');
 const user = koffi.load('user32.dll');
 const shell = koffi.load('shell32.dll');
 const enumModes = user.func('bool EnumDisplaySettingsExW(str16, uint32_t, void *, uint32_t)');
@@ -191,10 +191,14 @@ function dismissBattleyeDialog() {
   const IDOK = 1;
   const buffer = Buffer.alloc(1024);
   let dismissed = false;
+  // Only windows of DayZ itself: a browser tab or a folder can also have BattlEye in its title.
+  const owners = dayzPids();
+  const pid = Buffer.alloc(4);
   const callback = koffi.register((hwnd) => {
     if (dismissed || !windowVisible(hwnd)) return true;
     const length = windowText(hwnd, buffer, 512);
-    if (length > 0 && /battl?eye/iu.test(buffer.toString('utf16le', 0, length * 2))) {
+    if (length > 0 && /battl?eye/iu.test(buffer.toString('utf16le', 0, length * 2)) &&
+        windowPid(hwnd, pid) && owners.has(pid.readUInt32LE())) {
       sendMsg(hwnd, WM_COMMAND, IDOK, 0);
       dismissed = true;
       return false;

@@ -1342,15 +1342,30 @@ smoothMotion.onchange = () => {
 };
 latencyMode.onchange = settingsChanged;
 
+// Undefined while the state of the game folder is unknown, so that saving never touches ReShade by accident.
+function reshadeChange() {
+  const checked = $('reshade-installed').checked;
+  return !reshadeState || checked === (reshadeState !== 'none') ? undefined : checked;
+}
+
+function showReshadeState() {
+  const present = Boolean(reshadeState) && reshadeState !== 'none';
+  $('reshade-installed').checked = present;
+  const caption = $('reshade-installed-label');
+  caption.dataset.text = present ? 'reshadeInstalled' : 'reshadeInstall';
+  caption.textContent = tr(caption.dataset.text);
+}
+
 function settingsChanged() {
   smoothMotion.disabled = savingSettings || !nvidiaBaseline?.smoothAvailable;
   latencyMode.disabled = savingSettings || !nvidiaBaseline?.available || smoothMotion.value === '1';
-  $('reshade-fix').disabled = !reshadeState || reshadeState === 'none';
-  if (reshadeState === 'none') $('reshade-fix').checked = false;
+  $('reshade-installed').disabled = savingSettings || !reshadeState;
+  $('reshade-fix').disabled = !reshadeState || !$('reshade-installed').checked;
+  if (reshadeState && !$('reshade-installed').checked) $('reshade-fix').checked = false;
   $('video-fields').disabled = !$('video-enabled').checked || !displayModes.length;
   show('video-hint', $('video-enabled').checked && $('video-output').value === 'windowed');
   const unchanged = settingsBaseline === JSON.stringify(settingsValues()) && !Object.keys(profileChanges()).length &&
-    editedReshadeHotkey === undefined && !nvidiaChange();
+    editedReshadeHotkey === undefined && reshadeChange() === undefined && !nvidiaChange();
   $('settings-save').disabled = savingSettings || savingCrosshair || savingCrosshairVisibility || unchanged || !$('settings-form').checkValidity() ||
     ($('video-enabled').checked && !$('video-size').value);
 }
@@ -1403,6 +1418,24 @@ function expandEmoji(event) {
   profilePreview();
 }
 
+// The driver profile and the display modes take a few hundred milliseconds to read. The dialog opens
+// with the last known values and rereads them once it is visible.
+const slowSettings = new Map();
+function readSlowSetting(name) {
+  return api[name]().then(value => { slowSettings.set(name, value); return value; });
+}
+function loadSlowSetting(name, request, apply) {
+  if (!slowSettings.has(name)) return readSlowSetting(name).then(value => { if (request === profileRequest) apply(value); });
+  const known = slowSettings.get(name);
+  apply(known);
+  setTimeout(() => readSlowSetting(name).then(value => {
+    // Never overwrite what the user is already editing.
+    if (request === profileRequest && $('settings-save').disabled && !savingSettings &&
+        JSON.stringify(value) !== JSON.stringify(known)) apply(value);
+  }).catch(() => {}), 300);
+  return Promise.resolve();
+}
+
 async function openSettings() {
   const request = ++profileRequest;
   const dialog = $('settings-dialog');
@@ -1415,30 +1448,32 @@ async function openSettings() {
   currentReshadeHotkey = editedReshadeHotkey = undefined;
   $('reshade-clear').disabled = $('reshade-hotkey').disabled = true;
   $('reshade-hotkey').value = '';
-  api.reshadeHotkey().then(key => {
-    if (request !== profileRequest || !dialog.open) return;
+  const loading = [];
+  loading.push(api.reshadeHotkey().then(key => {
+    if (request !== profileRequest) return;
     currentReshadeHotkey = key;
     $('reshade-hotkey').value = hotkeyName(key) ?? (key ? 'VK ' + key : '—');
     $('reshade-clear').disabled = $('reshade-hotkey').disabled = false;
   }).catch(error => {
-    if (request === profileRequest && dialog.open) label('settings-status', readable(error));
-  });
+    if (request === profileRequest) label('settings-status', readable(error));
+  }));
   reshadeState = null;
+  $('reshade-installed').checked = false;
   $('reshade-fix').checked = Boolean(options.reshadeFix);
-  api.reshadeState().then(state => {
-    if (request !== profileRequest || !dialog.open) return;
+  loading.push(api.reshadeState().then(state => {
+    if (request !== profileRequest) return;
     reshadeState = state;
+    showReshadeState();
     if (state === 'none') $('reshade-fix').checked = false;
     settingsBaseline = JSON.stringify({ ...JSON.parse(settingsBaseline), reshadeFix: $('reshade-fix').checked });
     settingsChanged();
   }).catch(() => {
-    if (request === profileRequest && dialog.open) {
-      reshadeState = 'none';
-      $('reshade-fix').checked = false;
-      settingsBaseline = JSON.stringify({ ...JSON.parse(settingsBaseline), reshadeFix: false });
+    if (request === profileRequest) {
+      // The game files could not be read: leave ReShade and its fix as they are.
+      reshadeState = null;
       settingsChanged();
     }
-  });
+  }));
   $('video-enabled').checked = Boolean(options.video?.enabled);
   $('video-output').value = options.video?.output || 'fullscreen';
   $('video-size').replaceChildren(new Option(options.video?.size?.replace('x', ' × ') || '', options.video?.size || ''));
@@ -1464,12 +1499,8 @@ async function openSettings() {
   profilePreview();
   settingsBaseline = JSON.stringify(settingsValues());
   showNvidiaProfile(null);
-  dialog.showModal();
-  api.nvidiaProfile().then(state => {
-    if (request === profileRequest && dialog.open) showNvidiaProfile(state);
-  }).catch(() => {});
-  api.displayModes().then(({ sizes, current }) => {
-    if (request !== profileRequest || !dialog.open) return;
+  loading.push(loadSlowSetting('nvidiaProfile', request, showNvidiaProfile).catch(() => {}));
+  loading.push(loadSlowSetting('displayModes', request, ({ sizes, current }) => {
     displayModes = sizes;
     const size = sizes.some(item => item.key === options.video?.size) ? options.video.size :
       sizes.some(item => item.key === current) ? current : sizes[0]?.key;
@@ -1479,11 +1510,10 @@ async function openSettings() {
     settingsBaseline = JSON.stringify({ ...JSON.parse(settingsBaseline), video: settingsValues().video });
     settingsChanged();
   }).catch(() => {
-    if (request === profileRequest && dialog.open) $('video-enabled').disabled = !$('video-enabled').checked;
-  });
-  try {
-    const current = await api.profileControls();
-    if (request !== profileRequest || !dialog.open) return;
+    if (request === profileRequest) $('video-enabled').disabled = !$('video-enabled').checked;
+  }));
+  loading.push(api.profileControls().then(current => {
+    if (request !== profileRequest) return;
     profileBaseline = current;
     for (const key of ['lean', 'mouse']) {
       const toggle = $('profile-' + key);
@@ -1494,9 +1524,12 @@ async function openSettings() {
       label('profile-controls-status', tr(current.ambiguous ? 'profileControlsAmbiguous' : 'profileControlsMissing'));
     }
     settingsChanged();
-  } catch (error) {
-    if (request === profileRequest && dialog.open) label('profile-controls-status', readable(error));
-  }
+  }).catch(error => {
+    if (request === profileRequest) label('profile-controls-status', readable(error));
+  }));
+  // Show the dialog with every switch already in place; a slow source fills in later.
+  await Promise.race([Promise.all(loading), new Promise(resolve => setTimeout(resolve, 700))]);
+  if (request === profileRequest && !dialog.open) dialog.showModal();
 }
 
 const crosshairFields = [...document.querySelectorAll('[data-crosshair]')];
@@ -2255,13 +2288,19 @@ $('settings-form').onsubmit = async event => {
     const { directory: edited, ...editedOptions } = submitted;
     const hotkey = editedReshadeHotkey;
     const dayzControls = profileChanges();
+    const reshadeInstalled = reshadeChange();
     const nvidia = nvidiaChange();
-    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls, reshadeHotkey: hotkey, nvidia });
+    const saved = await api.setInstallation(edited, { ...editedOptions, dayzControls, reshadeHotkey: hotkey, reshadeInstalled, nvidia });
     ({ directory, launchOptions: options } = saved);
     if (request === profileRequest) {
-      if (nvidia) nvidiaBaseline = { ...nvidiaBaseline, ...nvidia };
+      if (nvidia) {
+        nvidiaBaseline = { ...nvidiaBaseline, ...nvidia };
+        slowSettings.set('nvidiaProfile', nvidiaBaseline);
+      }
       if (hotkey !== undefined) currentReshadeHotkey = hotkey;
       editedReshadeHotkey = undefined;
+      reshadeState = saved.reshadeState;
+      showReshadeState();
       settingsBaseline = JSON.stringify(submitted);
       profileBaseline = { ...profileBaseline, ...dayzControls };
       if (saved.crosshairNotice) label('settings-status', tr(saved.crosshairNotice));
@@ -2336,7 +2375,8 @@ api.installation().then(async result => {
   admin = Boolean(result.admin);
   syncCrosshairMode();
   automaticPingAllowed ??= result.automaticPing;
-  const cached = await api.cachedCatalog();
+  for (const name of ['nvidiaProfile', 'displayModes']) readSlowSetting(name).catch(() => {});
+  const cached = await api.cachedCatalog([...favorites, ...Object.keys(played)]);
   if (cached.length) setRows(cached);
   return refresh();
 }).catch(error => {

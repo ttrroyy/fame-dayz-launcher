@@ -7,6 +7,8 @@ const { svg } = require('./crosshair');
 
 const exec = promisify(execFile);
 const widgetName = 'FameDayZLauncher.GameBar';
+const failedQueryMs = 15_000;
+const foundWidgetMs = 10 * 60_000;
 const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const installerPath = path.join(process.resourcesPath || '', 'gamebar-widget', 'Add-AppDevPackage.ps1');
 let stateQuery;
@@ -29,13 +31,16 @@ function installation(refresh = false) {
     `ForEach-Object { $_.PackageFamilyName; $_.Version.ToString() }`],
   { windowsHide: true, timeout: 8000 }).then(({ stdout }) => {
     const packages = stdout.trim().split(/\s+/u);
-    return {
+    const result = {
       gameBar: packages.includes('Microsoft.XboxGamingOverlay_8wekyb3d8bbwe'),
       widget: packages.find(name => /^FameDayZLauncher\.GameBar_[a-z0-9]{13}$/iu.test(name)) ?? null,
       widgetVersion: packages.find(value => /^\d{1,5}(?:\.\d{1,5}){3}$/u.test(value)) ?? null,
     };
+    // The query starts PowerShell, so do not repeat it every minute during a game.
+    if (result.widget) expires = Date.now() + foundWidgetMs;
+    return result;
   }).catch(() => {
-    expires = 0;
+    expires = Date.now() + failedQueryMs;
     return null;
   });
   return stateQuery;

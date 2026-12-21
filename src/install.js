@@ -10,7 +10,7 @@ async function steamRoots() {
   return new Set([registry, path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam')].filter(Boolean));
 }
 
-async function startSteamIfNeeded() {
+async function startSteamIfNeeded(launch) {
   if (process.platform !== 'win32') return false;
   const { stdout } = await exec('tasklist.exe', ['/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'],
     { windowsHide: true, timeout: 5000 });
@@ -18,6 +18,10 @@ async function startSteamIfNeeded() {
   for (const root of await steamRoots()) {
     const executable = path.join(root, 'steam.exe');
     if (!await stat(executable).then(item => item.isFile(), () => false)) continue;
+    if (launch) {
+      launch(executable, [], root);
+      return true;
+    }
     return new Promise((resolve, reject) => {
       const child = spawn(executable, [], { cwd: root, detached: true, stdio: 'ignore' });
       child.once('error', reject);

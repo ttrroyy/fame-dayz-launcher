@@ -250,7 +250,6 @@
     const origin = coordinate(event);
     const pixels = layers[selected].image.data;
     const ink = tool === 'eraser' ? [0, 0, 0, 0] : rgba($('pixel-color').value.slice(1) + 'ff');
-    remember();
     if (tool === 'move') {
       const images = layers.map(layer => layer.image.data.slice());
       const points = [];
@@ -260,6 +259,7 @@
         }
       }
       if (!points.length) return;
+      remember();
       const xs = points.map(i => i % size);
       const ys = points.map(i => Math.floor(i / size));
       const minX = -Math.min(...xs), maxX = size - 1 - Math.max(...xs);
@@ -280,6 +280,7 @@
       canvas.setPointerCapture(event.pointerId);
       return;
     }
+    remember();
     if (tool === 'fill') {
       fill(pixels, origin, ink);
       paint();
